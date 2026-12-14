@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+.env
+memory.json
+traces/
+data/raw_eia/
