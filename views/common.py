@@ -171,6 +171,8 @@ def proposal_card():
                                    "Cost a year, now": [f"${imp[y]['cost_per_year_usd']['was'] / 1e6:,.1f}M" for y in imp],
                                    "if accepted ": [f"${imp[y]['cost_per_year_usd']['now'] / 1e6:,.1f}M" for y in imp]},
                                   index=[str(y) for y in imp]))
+            if all(imp[y][m]["was"] == imp[y][m]["now"] for y in imp for m in ("cut_hours", "cost_per_year_usd")):
+                st.caption("A single year looks the same either way. This change moves the totals over the wait, which the brief shows.")
         yes, no = st.columns(2)
         if yes.button("Accept", type="primary", key="accept_proposal", width="stretch"):
             if pr.get("kind") == "new_site":

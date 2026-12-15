@@ -167,9 +167,11 @@ def render():
                             placeholder="For example: the utility's letter says the zone can carry 5,600 MW and the upgrade should take three "
                                         "years. Cuts are capped at 100 hours a year with two hours' notice. Our generator contract is $310 per MWh.")
         files = st.file_uploader("Files", type=intake.KINDS, accept_multiple_files=True, key=f"intake_files_{s['id']}_{n}", label_visibility="collapsed")
-        if st.button("Read it", type="primary", disabled=not has_key or not (text.strip() or files)):
-            _hand_over(s, text, files)
-            st.rerun()
+        if st.button("Read it", type="primary", disabled=not has_key):   # always live, so one click after typing is enough
+            if text.strip() or files:
+                _hand_over(s, text, files)
+                st.rerun()
+            ss.intake_problems = ["Paste something or add a file first."]
         for problem in ss.pop("intake_problems", []):
             st.warning(problem)
         _home_file(s)
