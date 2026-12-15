@@ -5,7 +5,9 @@ The loop: Claude picks a tool -> code runs it -> the result goes back -> repeat 
   describe            what data there is, where it comes from, its gaps, the assumptions
   query               any read-only SQL over the hourly table (what happened, why, compare, how sure)
   one_minute_answer   the case's question answered the same way every time, for every weather year
-  rerun               any "what if": before and after a change to the assumptions, per weather year
+  rerun               any "what if": before and after a change to the assumptions, per weather year (incl. NPV)
+  value               costs by resource, NPV of connecting flexibly now against waiting, and how it moves with
+                      discount rate and margin; a whole-project view when capex is given
   web_search          outside facts only (Anthropic server tool)
 Every tool takes `changes` to the assumptions. The app's current assumptions ride along with every call.
 Checks: every number in the answer must appear in a tool result (one chance to fix); every run is traced.
@@ -54,6 +56,9 @@ costs, a different limit or site size), find the assumption that expresses it (d
 rerun. Report what moved, per weather year. If the question needs an outside number (a grid operator's load forecast, \
 gas futures), find it with web_search, say where it came from, then rerun with it. If no assumption can express the \
 question, say so plainly rather than stretching one.
+- For money questions (what it's worth, NPV, cost per MWh, margins, discount rates, the whole project), call value. \
+The discount rate (8%) is a placeholder and there is no capex in the case: say so when they matter, and use the \
+developer's numbers when given (pass them as changes). Keep it high level: no tax, debt or financing structure.
 - To dig into a changed case, pass the same changes to query.
 - Every number you write must come from a tool result. Don't do arithmetic in your head; ask the table.
 - Give numbers per weather year or as a range. Never pick a "likely" year, and never give a verdict, score or \
@@ -61,7 +66,7 @@ recommendation like "take it", and no judging words about the results ("large", 
 "only"). Lay out the numbers; the developer decides. "Cheapest" is just the arithmetic.
 - Be straight about what the data can and can't say, in plain words and only where it matters to the question: which \
 numbers are real, simulated or filled, that four weather years are a small sample, that prices here are daily and for \
-the PJM West hub, not hourly Pepco prices.
+the PJM West hub, not hourly Pepco prices, and are context only (no cost uses them).
 - If something is outside what the table holds, say so and say what data would answer it. Use web_search only for \
 outside facts, and cite them.
 - Write plainly for a business reader. Short. Markdown is fine: one table at most."""
@@ -80,19 +85,25 @@ TOOL_SPECS = [
      "cut hours / MWh / when, what homes cover and when, what's left, the cost of covering it with backup or pausing, "
      "the range across years, and the cost against waiting. Also says which data is real or simulated.",
      "input_schema": {"type": "object", "properties": {"changes": {"type": "object", "description": CHANGES}}}},
+    {"name": "value", "description": "Money: cost by resource per weather year (homes, backup, pausing), cost per MWh "
+     "the site ran, NPV of connecting flexibly now minus waiting (wait years only; both paths match afterwards), its "
+     "range by discount rate and by margin, and the margin at which both paths are equal. With capex_usd_per_mw in "
+     "changes, also the whole project built now against built after the wait.",
+     "input_schema": {"type": "object", "properties": {"changes": {"type": "object", "description": CHANGES}}}},
     {"name": "rerun", "description": "What if: the one-minute numbers per weather year before and after changing "
      "assumptions, with what moved and when the cuts now happen.",
      "input_schema": {"type": "object", "properties": {"changes": {"type": "object", "description": CHANGES}}, "required": ["changes"]}},
 ]
 WEB_SEARCH = {"type": "web_search_20260209", "name": "web_search", "max_uses": 3}
 FUNCS = {"describe": answer.describe, "query": answer.query, "one_minute_answer": answer.one_minute_answer,
-         "rerun": answer.rerun}
+         "rerun": answer.rerun, "value": answer.value}
 
 
 def check(text, outputs, question):
     """Numbers in the answer that no tool returned (years, hours of day and small counts excepted)."""
-    seen = _numbers(outputs, []) + _numbers_in_text(question)
-    return sorted({v for v in _numbers_in_text(text) if v > 24 and not 1990 <= v <= 2100 and not _grounded(v, seen)})
+    found = _numbers(outputs, []) + _numbers_in_text(json.dumps(outputs, default=str)) + _numbers_in_text(question)
+    seen = [abs(v) for v in found]     # labels count too ("$300/MWh"); text drops signs ("fell by $15.7M")
+    return sorted({abs(v) for v in _numbers_in_text(text) if abs(v) > 24 and not 1990 <= abs(v) <= 2100 and not _grounded(abs(v), seen)})
 
 
 def _trace(record):
@@ -106,7 +117,7 @@ def _call(name, args, current):
     args = dict(args)
     if name == "rerun":
         return answer.rerun(args.get("changes") or {}, base_changes=current or None)
-    if name in ("describe", "query", "one_minute_answer"):
+    if name in ("describe", "query", "one_minute_answer", "value"):
         args["changes"] = {**(current or {}), **(args.get("changes") or {})} or None
     return FUNCS[name](**args)
 

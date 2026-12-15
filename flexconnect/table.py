@@ -45,7 +45,13 @@ DEFAULTS = {
     "backup_heat_rate": 10.0,      # MMBtu of gas per MWh of backup
     "backup_mw": None,             # default: the whole site
     "pause_cost": 600,             # $/MWh of lost margin; also the margin lost by waiting
+    # Money (no effect on the hourly table; used by answer.value)
+    "margin_usd_mwh": None,        # margin per MWh the site runs; default = pause_cost (the case's lost margin)
+    "discount_rate_pct": 8.0,      # placeholder: the developer's own rate replaces it
+    "capex_usd_per_mw": None,      # set (with life_years) for a whole-project view; none given in the case
+    "life_years": 20,
 }
+FINANCE = ("margin_usd_mwh", "discount_rate_pct", "capex_usd_per_mw", "life_years")
 
 # What each column is and where it comes from. The agent reads this through describe().
 COLUMNS = {
@@ -96,8 +102,9 @@ SOURCES = {
                         "enrollment sized so the best hour in the real years = home_cap_mw. A real program's data "
                         "replaces this.",
     "power price": "REAL, DAILY - PJM West hub real-time on-peak, EIA wholesale market data (ICE). Not hourly, not the "
-                   "Pepco zone itself: context on which days cuts land on",
-    "gas price": "REAL, DAILY - Henry Hub spot, EIA",
+                   "Pepco zone itself: context on which days cuts land on. NOT used in any cost or NPV",
+    "gas price": "REAL, DAILY - Henry Hub spot, EIA. Context only; backup cost moves with gas only when gas_usd_mmbtu is set",
+    "costs": "CALCULATED from the case's flat $/MWh (homes $150, backup $250, pausing $600) unless changed",
     "limit, cuts, homes, backup, pause, $": "CALCULATED from the above and the assumptions",
 }
 
@@ -161,6 +168,8 @@ def assumptions(**changes):
         a["limit_mw"] = round(data.zone_peak(ZONE) - a["headroom_mw"])
     if a["backup_mw"] is None:
         a["backup_mw"] = a["dc_mw"]
+    if a["margin_usd_mwh"] is None:
+        a["margin_usd_mwh"] = a["pause_cost"]
     if a["gas_usd_mmbtu"] is not None:            # backup priced off gas; the non-fuel part keeps $250 at 2025 gas
         a["backup_cost"] = round(a["backup_heat_rate"] * a["gas_usd_mmbtu"] + backup_non_fuel(a), 2)
     return a
@@ -235,7 +244,8 @@ def _run(key):
 
 def hours(a=None):
     """The full table for a set of assumptions (cached; changing an input reruns only the fast layer)."""
-    return _run(json.dumps(a or assumptions(), sort_keys=True))
+    a = a or assumptions()
+    return _run(json.dumps({k: v for k, v in a.items() if k not in FINANCE}, sort_keys=True))   # money doesn't move hours
 
 
 # ---- reading the table --------------------------------------------------------------------------------------------------

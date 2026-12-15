@@ -4,7 +4,8 @@ answer.py - the agent's tools over the hourly table. Each returns a small dict; 
   describe()             what is in the table: cases, columns, sources (real / modeled / simulated), gaps, assumptions
   query(sql)             any read-only SELECT over the table `hours`: what happened, why, compare, how sure
   one_minute_answer()    the case's question, answered the same way every time, for every case and as a range
-  rerun(changes)         any "what if": the one-minute numbers before and after a change to the assumptions
+  rerun(changes)         any "what if": the one-minute numbers and NPV before and after a change to the assumptions
+  value()                costs by resource, NPV of flexible-now against waiting, its profile by rate and margin
 
 Every tool takes `changes` (assumption -> value), so any question can be asked of a changed world too.
 
@@ -145,7 +146,11 @@ def rerun(changes, base_changes=None):
         for name, path in SUMMARY:
             w, n = _get(was["per_weather_year"][y], path), _get(now["per_weather_year"][y], path)
             rows[y][name] = {"was": w, "now": n, "change": n - w}
-    a_was, a_now = was["assumptions"], now["assumptions"]
+    v_was, v_now = value(base_changes), value({**(base_changes or {}), **changes})
+    for y in rows:
+        w, n = (v["per_weather_year"][y]["npv_flexible_minus_waiting_usd"] for v in (v_was, v_now))
+        rows[y]["npv_flexible_minus_waiting_usd"] = {"was": w, "now": n, "change": n - w}
+    a_was, a_now = v_was["assumptions"] | was["assumptions"], v_now["assumptions"] | now["assumptions"]
     return {
         "changed_assumptions": {k: {"was": a_was[k], "now": a_now[k]} for k in a_now if a_now[k] != a_was[k]},
         "per_weather_year": rows,
@@ -156,3 +161,69 @@ def rerun(changes, base_changes=None):
         "note": "Only the changed assumptions differ; everything else, including the zone limit, is held. "
                 "Use query with the same changes for anything else about the changed case.",
     }
+
+
+# ---- money ------------------------------------------------------------------------------------------------------------
+def _npv(flows, rate):
+    """Present value of year-end flows for years 1..n."""
+    return sum(f / (1 + rate) ** k for k, f in enumerate(flows, start=1))
+
+
+def value(changes=None):
+    """Costs by resource, and the NPV of connecting flexibly now against waiting for the upgrade, per weather year.
+
+    Flexible now, years 1..wait: the site earns margin on every MWh it runs, minus what homes and backup cost
+    (paused MWh earn nothing). Waiting: nothing during the wait. After the upgrade both paths are the same, so the
+    difference is the wait years only. With capex_usd_per_mw set, also the whole project: build now and run life_years,
+    against the same project built `wait` years later.
+    """
+    a = table.assumptions(**(changes or {}))
+    h = table.hours(a)
+    r, m, wait = a["discount_rate_pct"] / 100, a["margin_usd_mwh"], int(a["wait_years"])
+    full_mwh = a["dc_mw"] * 8760
+    out = {}
+    for y, f in h.groupby("weather_year"):
+        yrs = f.groupby("wait_year")[["cost_homes", "cost_backup", "pause_mw", "homes_called_mw", "backup_mw"]].sum()
+        flows = [full_mwh * m - row.cost_homes - row.cost_backup - row.pause_mw * m for row in yrs.itertuples()]
+        y1 = yrs.iloc[0]
+        run_mwh = full_mwh - y1.pause_mw
+        cost_y1 = y1.cost_homes + y1.cost_backup + y1.pause_mw * a["pause_cost"]
+        out[int(y)] = {
+            "cost_year1_usd": {"homes": _r(y1.cost_homes), "backup": _r(y1.cost_backup), "pause": _r(y1.pause_mw * a["pause_cost"]),
+                               "total": _r(cost_y1)},
+            "mwh_year1": {"homes_called": _r(y1.homes_called_mw), "backup": _r(y1.backup_mw), "paused": _r(y1.pause_mw),
+                          "site_ran": _r(run_mwh)},
+            "cost_per_mwh_the_site_ran_usd": _r(cost_y1 / run_mwh, 2),
+            "npv_flexible_minus_waiting_usd": _r(_npv(flows, r)),
+            "margin_at_which_both_paths_are_equal_usd_mwh": _r((y1.cost_homes + y1.cost_backup) / run_mwh, 2),
+        }
+    rates = sorted({max(a["discount_rate_pct"] + d, 0) for d in (-4, -2, 0, 2, 4)})
+    margins = sorted({round(m * k) for k in (0.25, 0.5, 1, 1.5)})
+    by_year = {y: f.groupby("wait_year")[["cost_homes", "cost_backup", "pause_mw"]].sum() for y, f in h.groupby("weather_year")}
+    npv_at = lambda rate, mg: [_r(_npv([full_mwh * mg - row.cost_homes - row.cost_backup - row.pause_mw * mg
+                                        for row in yrs.itertuples()], rate / 100)) for yrs in by_year.values()]
+    res = {
+        "assumptions": {k: a[k] for k in ("dc_mw", "wait_years", "margin_usd_mwh", "discount_rate_pct", "capex_usd_per_mw",
+                                          "life_years", "home_cost", "backup_cost", "pause_cost")},
+        "per_weather_year": out,
+        "npv_range_usd": [min(o["npv_flexible_minus_waiting_usd"] for o in out.values()),
+                          max(o["npv_flexible_minus_waiting_usd"] for o in out.values())],
+        "npv_by_discount_rate_usd": {f"{x:g}%": [min(v), max(v)] for x in rates for v in [npv_at(x, m)]},
+        "npv_by_margin_usd": {f"${x}/MWh": [min(v), max(v)] for x in margins for v in [npv_at(a["discount_rate_pct"], x)]},
+        "how": f"NPV of flexible minus waiting = sum over the {wait} wait years of (site MWh run x ${m}/MWh margin - homes $ "
+               f"- backup $), discounted at {a['discount_rate_pct']}%; waiting earns nothing in those years and both paths "
+               "match afterwards. Ranges are across the four weather years, each replayed for every wait year.",
+    }
+    if a["capex_usd_per_mw"]:
+        capex, life = a["capex_usd_per_mw"] * a["dc_mw"], int(a["life_years"])
+        proj = {}
+        for y, yrs in by_year.items():
+            ops = [full_mwh * m - row.cost_homes - row.cost_backup - row.pause_mw * m for row in yrs.itertuples()]
+            now = -capex + _npv(ops + [full_mwh * m] * (life - wait), r)
+            later = (-capex + _npv([full_mwh * m] * life, r)) / (1 + r) ** wait
+            proj[int(y)] = {"npv_build_now_flexible_usd": _r(now), "npv_build_after_wait_usd": _r(later), "difference_usd": _r(now - later)}
+        res["whole_project"] = {"per_weather_year": proj, "capex_usd": _r(capex),
+                                "how": f"capex {a['capex_usd_per_mw']:,} $/MW x {a['dc_mw']} MW at the start; then margin for "
+                                       f"{life} years (flexible-connection costs in the first {wait}); the waiting path is the "
+                                       f"same project started {wait} years later. Margin only: no tax, debt, or other opex."}
+    return res
