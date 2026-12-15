@@ -6,8 +6,9 @@ The question that decides a flexible connection is rarely cost (covering cuts co
 billions of margin). It is whether the site can LIVE with the cuts: can backup legally run the hours a bad year
 needs, can the site ride through the longest event, and what should it ask the utility for.
 
-Deal:       find_zone, list_sites, get_site, create_site, set_input, propose_input
+Deal card:  find_zone, list_sites, get_site, create_site, set_input, undo_last_change, propose_input, save_case
 Decide:     analyze (verdict + the numbers that matter), compare (was -> now), what_would_flip, solve_for
+Drive app:  switch_site, preview_scenario (the page shows the scenario; the user keeps or discards it)
 Look:       worst_week, homes_curve, day_detail, cut_days, breakdown, yearly_outlook, compare_sites, data_check
 `what_if` = inputs changed for one question only (not saved), e.g. {"limit_mw": 5663}.
 """
@@ -129,7 +130,7 @@ def analyze(site_id, what_if=None):
         "cost": {"flex_per_yr": m["flex_cost_per_yr"], "flex_worst_yr": m["flex_cost_worst_yr"], "wait_per_yr": m["wait_cost_per_yr"],
                  "note": "Waiting costs the full site's margin every year; covering cuts is small next to it."},
         "asks_for_utility": asks,
-        "defaults_in_use": [r["label"] for r in prov if r["source"] in ("default", "zone data") and r["level"] == "simple"],
+        "defaults_in_use": [r["label"] for r in prov if r["source"] in ("default", "zone data") and r["level"] == "basic"],
         "data_issues": data.zone_quality(p["zone"])["data_issue"], "what_if": what_if or {},
     }
 
@@ -341,11 +342,12 @@ def list_sites():
 
 @tool
 def get_site(site_id):
-    """A site's deal card: every input with its value and source (you / default / zone data)."""
+    """A site's deal card: every input with its group, value and source; saved cases; the last 8 changes."""
     site, p, prov = _params(site_id)
     return {"site": {k: site[k] for k in ("site_id", "name", "developer", "zone")},
             "zone_name": data.ZONE_NAMES.get(site["zone"], site["zone"]), "inputs": prov,
-            "simple_inputs_still_default": [r["label"] for r in prov if r["level"] == "simple" and r["source"] != "you"],
+            "basic_inputs_still_default": [r["label"] for r in prov if r["level"] == "basic" and r["source"] in ("default", "zone data")],
+            "cases": site["cases"], "recent_changes": site["history"][-8:],
             "home_flex_source": "uploaded by developer" if site.get("home_flex_file") else "sample program (simulated)"}
 
 
@@ -353,25 +355,63 @@ def get_site(site_id):
 def create_site(site_id, name, developer, zone, dc_mw=None):
     """Create a deal card for a new site. Look the zone up with find_zone first."""
     sites.create(site_id, name, developer, zone, dc_mw)
-    return get_site(site_id)
+    return {**get_site(site_id), "ui": {"switch_site": site_id}}         # the app moves to the new site
 
 
 @tool
-def set_input(site_id, name, value, note=""):
-    """Save an input on the deal card (value None = back to default). The app calls this after the user approves."""
-    sites.set_input(site_id, name, value, note)
-    return {"saved": {name: value}, "site": site_id, "note": note}
+def set_input(site_id, name, value, note="", by="chat"):
+    """Change a setting on the deal card when the user explicitly asks ("set the limit to 5,600"). The page updates and
+    the user can undo it. value None = back to the default."""
+    old = sites.load(site_id)["inputs"].get(name)
+    sites.set_input(site_id, name, value, note, by=by)
+    return {"saved": {name: value}, "was": old["value"] if old else "default", "site": site_id, "can_undo": True,
+            "ui": {"refresh": True}}
 
 
 @tool
-def propose_input(site_id, name, value, note=""):
-    """Propose saving a lasting fact to the deal card (e.g. a permit line from the user's air permit). Nothing is saved
-    until the user approves it in the app."""
+def undo_last_change(site_id):
+    """Undo the last setting change on the deal card."""
+    last = sites.undo(site_id)
+    if last is None:
+        return {"undone": None, "note": "nothing to undo"}
+    return {"undone": last["input"], "restored": last["old"]["value"] if last["old"] else "default", "ui": {"refresh": True}}
+
+
+@tool
+def save_case(site_id, name, what_if, note=""):
+    """Save a scenario under a name (e.g. "tighter limit": {"limit_mw": 5663}) so it can be reloaded and compared later."""
+    case = sites.save_case(site_id, name, what_if, note)
+    return {"saved_case": case, "ui": {"refresh": True}}
+
+
+@tool
+def switch_site(site_id):
+    """Open another site in the app (the page moves to it)."""
+    site = sites.load(site_id)
+    return {"switched_to": site_id, "name": site["name"], "ui": {"switch_site": site_id}}
+
+
+@tool
+def preview_scenario(site_id, what_if, label=""):
+    """Show a scenario on the whole page without saving it; the user then keeps, saves as a case, or discards it.
+    Returns was -> now for the decision numbers."""
+    out = compare(site_id, what_if)
+    if "error" in out:
+        return out
+    return {**out, "ui": {"preview": {"site_id": site_id, "what_if": what_if, "label": label or str(what_if)}}}
+
+
+@tool
+def propose_input(site_id, name, value, note="", source_url=""):
+    """Propose a value the analyst inferred or found (e.g. on the web) for the deal card. Nothing is saved until the user
+    clicks Approve; then it is tagged "found by analyst" with the note and link."""
     err = inputs.validate(name, value)
     if err:
         return {"error": err}
     sites.load(site_id)
-    return {"proposed": {"site_id": site_id, "name": name, "value": value, "note": note}, "status": "waiting for the user to approve"}
+    by = "analyst" if source_url else "chat"
+    return {"proposed": {"site_id": site_id, "name": name, "value": value, "note": (note + (f" ({source_url})" if source_url else "")).strip(),
+                         "by": by}, "status": "waiting for the user to approve"}
 
 
 @tool

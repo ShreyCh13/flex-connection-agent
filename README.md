@@ -2,7 +2,8 @@
 
 An agent that turns a utility's **flexible-connection offer** into a verdict for a data center developer:
 **take it**, **take it if**, or **not as offered**. It says what it takes to stay whole, and re-runs
-live when a term changes.
+live when a term changes. The chat drives the whole app: it changes settings, previews scenarios, switches sites,
+saves cases, and looks things up on the web for a new site.
 
 Under a flexible connection, the site connects now instead of waiting years for a grid upgrade. In any hour where
 zone load plus the site would exceed the zone limit, it must cut its grid draw. Enrolled homes (HVAC, EV chargers,
@@ -43,14 +44,18 @@ C's 2%/yr growth and 100 h permit are illustrative, and are marked so in their d
 
 ## What a session looks like
 
-1. **Deal card.** Pick or describe a site. Every term has a default and a source tag: *set by you*, *default*, or
-   *default from zone data*. The developer confirms what they know.
+1. **Deal card.** Pick a developer and a site, or describe a new one in the chat. Inputs are grouped (Site, Grid offer,
+   Backup and permit, Home program, Costs, Decision, Modelling); Basic ones show first and Advanced ones sit behind a
+   toggle. Every value has a source tag: *set by you*, *found by analyst*, *default*, or *default from zone data*.
 2. **Plan.** The analyst writes a short plan first (shown in "How it got there").
 3. **Run.** Tools do all the maths, and the rule sets the verdict.
 4. **Design.** Goal-seek: "how much home flex keeps the worst year under the permit?" "What limit makes this a clean yes?"
 5. **Change.** When a term changes, the analyst re-runs and shows **was → now**, and whether the verdict flipped.
-6. **Memo and approval.** A short memo, metric cards and the charts it picks. If the user states a lasting fact
-   ("our permit allows 80 hours"), the analyst *proposes* saving it, and nothing is saved until the user clicks Approve.
+6. **Memo and approval.** A short memo, metric cards and the charts it picks. "Set the permit to 80" changes the deal
+   card at once (undoable). "What if the limit were 100 MW lower?" previews it on the whole page, and you keep it, save it
+   as a case, or discard it. Values the analyst finds on the web are proposed with their link and saved only on Approve.
+7. **Saved work.** Each site keeps its change history (with undo), saved cases and the chat, so the next session picks
+   up where the last one stopped.
 
 ## How it works
 
@@ -82,23 +87,35 @@ C's 2%/yr growth and 100 h permit are illustrative, and are marked so in their d
 | Critic / reflection | `agent.critique` | Every number in the memo must appear in a tool result, and the verdict must equal the rule's. One retry, then flagged for a person. |
 | Structured output | `submit_memo` | verdict, headline, answer (≤150 words), metric cards, charts, asks, confirm first, needs_human |
 | Generative UI | `charts.py` | The memo picks charts from a fixed library (worst week, homes curve, cuts by month, one day). |
-| Human in the loop | `propose_input` | Facts are proposed, and saved only on the user's Approve. |
-| Memory | `sites.py` | Short term: the chat. Long term: deal cards, each input with its source. |
+| Human in the loop | `propose_input`, preview Keep/Discard | Inferred or web-found values are saved only on Approve; previews only on Keep. |
+| App control | `set_input`, `undo_last_change`, `preview_scenario`, `switch_site`, `save_case` | Tools return page actions (`ui`) the app applies: the chat drives the page. |
+| Research | `web_search` (Anthropic server tool) | For a new site, the analyst looks up the utility's large-load terms, permit hours and home programs, and proposes values with links. |
+| Memory | `sites.py`, `agent._context` | Deal card (inputs with who set them), change history with undo, saved cases, saved chats; each question carries the site's recent changes. |
 | Guardrails | `inputs.validate`, critic, turn cap | Out-of-range inputs refused; out-of-scope questions (site choice, legal) → needs_human. |
 | Tracing | `traces/agent_trace.jsonl` | Every question, plan, tool call and memo. |
 
 ### Inputs and defaults (the deal card)
 
-| Input | Level | Default | Source |
-|---|---|---|---|
-| Data center size | simple | 200 MW, flat | typical AI or cloud site |
-| Zone limit | simple | zone's 2025 peak − 350 MW | zone data (replace with the utility's offer) |
-| Backup permit line | simple | 50 h/yr | placeholder (confirm with the air permit) |
-| Upgrade wait, pausing compute, onsite backup | simple | 4 yr, $600/MWh, $250/MWh | the brief |
-| Least grid energy the site accepts | advanced | 99% | ~1% curtailment framing |
-| Home turn-down | advanced | $150/MWh, up to 4 h a day | the brief |
-| Home flex at its best hour | advanced | sample program scaled to the zone (1.07% of peak) | zone data (replace with enrolled MW, or upload a profile) |
-| How home MW count, backup MW, growth, forecast error, weather years | advanced | brief rule, full site, 0%, 0%, 2022–25 | defaults |
+| Group | Basic | Advanced |
+|---|---|---|
+| Site | Data center size (200 MW, flat) | |
+| Grid offer | Zone limit (zone's 2025 peak − 350 MW, from zone data), Upgrade wait (4 yr) | Headroom for the default limit |
+| Backup and permit | Backup permit line (50 h/yr, a placeholder) | Backup capacity (full site) |
+| Home program | Home flex at its best hour (sample program scaled to the zone) | Home hours per day (4), How home MW count |
+| Costs | Pausing compute ($600/MWh), Onsite backup ($250/MWh) | Home turn-down ($150/MWh) |
+| Decision | | Least grid energy the site accepts (99%) |
+| Modelling | | Zone load growth, Forecast error, Weather years |
+
+## Memory, users and saved work
+
+| What | How it works here | In production |
+|---|---|---|
+| Users | Sites are grouped by developer (a picker in the sidebar). No login. | Accounts and roles; each customer sees only its deals. |
+| Deal card | One JSON file per site: inputs with who set them (you / via chat / found by analyst) and a note or link. | A table per customer. |
+| History | Every change with time, old → new and who; **Undo last change**. | An audit log. |
+| Cases | Named scenarios ("tighter limit") saved from a preview or by asking; reload them as a preview. | Shared scenario library per deal. |
+| Chats | Kept per site and reloaded next session; the analyst also sees the site's recent changes. | Conversation store with retention rules. |
+| Public demo | Each visitor gets a private copy of the example deals; Streamlit Cloud's disk resets on restart. | A database. |
 
 ### Data
 
@@ -113,14 +130,13 @@ across the wait, not a statistical P90.
 ## Evals
 
 `.venv/bin/python evals.py`. Use `EVALS=offline` for no API calls, or `EVALS=agent` for the live cases only.
-- **23 tool evals:** energy balance, the permit never exceeded, the verdict rule, flip values that really flip, solve_for
-  hitting its goal, the leap-year date check, any zone, source tags, charts.
-- **8 loop evals:** with a scripted stand-in for Claude. They check that the plan is recorded, the critic catches a made-up
-  number and a wrong verdict, proposals are not saved, the new-site flow works, and the turn cap holds.
-- **8 live agent evals:** "the interviewer changes an input". They check the right tool is used, the verdict equals the
-  rule's, and the answer fits the word limit. A failing case prints the agent's tool path.
-
-Last run: 39/39.
+- **28 tool evals:** energy balance, the permit never exceeded, the verdict rule, flip values that really flip, solve_for
+  hitting its goal, the leap-year date check, any zone, source tags, charts, grouped inputs, undo, cases, page actions.
+- **10 loop evals:** with a scripted stand-in for Claude. They check that the plan is recorded, the critic catches a made-up
+  number and a wrong verdict, proposals are not saved, the new-site flow works, page actions reach the app, server-side web
+  searches are traced, and the turn cap holds.
+- **13 live agent evals:** "the interviewer changes an input", plus "set the permit to 80", "preview a lower limit",
+  "switch sites", "save a case", and "I'm new: set up my site and find what you can". A failing case prints the tool path. Last full run: 11/13, then both fixes rerun 4/4 (see the commit log).
 
 ## Run it
 

@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace as NS
 
-from flexconnect import agent, charts, engine, sites, tools
+from flexconnect import agent, charts, engine, inputs, sites, tools
 
 PEP, DOM, DFW = "example-pepco-200", "example-dominion-500", "example-ercot-dfw-300"
 A = tools.analyze
@@ -62,6 +62,18 @@ TOOL_CASES = [
         tools.cut_days(PEP, 2024, top=1)["days"][0])),
     ("every chart renders for every example site", lambda: all(
         charts.render({"type": t, "site_id": s, "date": "2024-07-16"})[1] is not None for t in charts.CHART_TYPES for s in (PEP, DOM, DFW))),
+    ("inputs: every one has a group and a basic/advanced level", lambda: all(i.group in inputs.GROUPS and i.level in ("basic", "advanced")
+                                                                            for i in inputs.INPUTS)),
+    ("memory: a chat change is saved, tagged and undoable", lambda: (tools.set_input(PEP, "permit_hours", 80, "test"),
+        A(PEP)["verdict"]["call"] == "take it" and src(PEP, "permit_hours") == "you",
+        tools.undo_last_change(PEP), src(PEP, "permit_hours") == "default")[1::2] == (True, True)),
+    ("memory: an approved web finding is tagged 'found by analyst'", lambda: (sites.set_input(DFW, "wait_years", 6, "link", by="analyst"),
+        src(DFW, "wait_years") == "found by analyst")[1]),
+    ("memory: cases save and show on the deal card", lambda: tools.save_case(PEP, "eval case", {"limit_mw": 5663})
+     and any(c["name"] == "eval case" for c in tools.get_site(PEP)["cases"])),
+    ("app control: switch, preview and new site return page actions", lambda: tools.switch_site(DOM)["ui"] == {"switch_site": DOM}
+     and tools.preview_scenario(PEP, {"limit_mw": 5663})["ui"]["preview"]["what_if"] == {"limit_mw": 5663}
+     and tools.create_site("eval-ui", "UI test", "Eval", "PJM-BC", 100)["ui"] == {"switch_site": "eval-ui"}),
 ]
 
 
@@ -74,6 +86,8 @@ class Scripted:
     def create(self, **_):
         calls = self.script.pop(0)
         calls = calls() if callable(calls) else calls            # a step can be computed when it runs
+        if isinstance(calls, NS):                                # a whole response (e.g. a server-side web search)
+            return calls
         return NS(stop_reason="tool_use", content=[NS(type="tool_use", id=f"t{i}", name=n, input=a) for i, (n, a) in enumerate(calls)])
 
 
@@ -104,6 +118,14 @@ def loop_cases():
              [("analyze", {"site_id": "eval-houston"})], lambda: [memo(verdict=A("eval-houston")["verdict"]["call"], answer="")]], None)["steps"]]
          == ["find_zone", "create_site", "analyze"]),
         ("turn limit stops a loop that never submits", lambda: run([[go]] * agent.MAX_TURNS)["needs_human"]),
+        ("app control: page actions reach the app", lambda: (lambda m: {k for a in m["ui_actions"] for k in a} >= {"refresh", "preview", "switch_site"})(
+            run([[("set_input", {"site_id": PEP, "name": "dc_mw", "value": 210})],
+                 [("preview_scenario", {"site_id": PEP, "what_if": {"limit_mw": 5663}})],
+                 [("switch_site", {"site_id": DOM})],
+                 lambda: [memo(verdict=tools.compare(PEP, {"limit_mw": 5663})["rows"][0]["now"], answer="")]]))),
+        ("web search: server-side searches are traced, pause_turn continues", lambda: [s["tool"] for s in run(
+            [NS(stop_reason="pause_turn", content=[NS(type="server_tool_use", name="web_search", input={"query": "Dominion large load tariff"})]),
+             [memo(verdict="none", answer="")]])["steps"]] == ["web_search"]),
     ]
 
 
@@ -130,6 +152,13 @@ AGENT_CASES = [
     ("We have a 250 MW site in Houston. Should we take a flexible connection there?", None,
      lambda m: used(m, "find_zone") and (used(m, "create_site") or "?" in m["answer"])),
     ("Should we buy the site in Pepco or the one in Dominion?", PEP, lambda m: m["needs_human"] is True),
+    ("Set the permit line to 80 hours.", PEP, lambda m: used(m, "set_input", name="permit_hours", value=80)),
+    ("Show me what it looks like if the limit were 100 MW lower.", PEP,
+     lambda m: any(s["tool"] == "preview_scenario" and (s["input"].get("what_if") or {}).get("limit_mw") == 5663 for s in m["steps"])),
+    ("Switch to the Dominion site.", PEP, lambda m: any(a.get("switch_site") == DOM for a in m["ui_actions"])),
+    ("Save a case called 'tighter limit' with the zone limit at 5,663 MW.", PEP, lambda m: used(m, "save_case", name="tighter limit")),
+    ("I'm a new developer: 300 MW near Richmond, Virginia. Set it up and find what you can about local terms.", None,
+     lambda m: used(m, "create_site") and used(m, "web_search")),
 ]
 
 

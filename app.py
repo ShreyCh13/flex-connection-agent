@@ -1,10 +1,11 @@
 """
 app.py - one screen. Run:  .venv/bin/streamlit run app.py
 
-Sidebar  the deal card: the site and its terms, simple first, advanced behind an expander, each tagged with its source.
-Left     the analyst (chat): its plan, a short memo, metric cards, and any fact it wants to save (you approve).
-Right    the canvas: the verdict, the four numbers that decide it, the chart the analyst picked, was -> now after a
-         what-if, asks for the utility, and what would flip the verdict.
+Sidebar  developer and site; the deal card's inputs by group (Basic first, Advanced on a toggle), each tagged with its
+         source; saved cases; change history with undo.
+Left     the analyst. It answers, and it drives the page: changes settings (undoable), previews scenarios, switches
+         sites, saves cases, and proposes facts it found (saved only when you approve). Chats are kept per site.
+Right    the canvas: the verdict, four numbers, the charts the analyst picked, was -> now, asks, what would flip it.
 """
 import os
 import re
@@ -26,8 +27,8 @@ try:
 except Exception:                                              # no secrets file locally: use the shell or .env
     pass
 
-# Public mode (PUBLIC_MODE=1 as a host secret): each visitor gets a private copy of the example sites, and questions
-# to the analyst are capped per visitor.
+# Public mode (PUBLIC_MODE=1 as a host secret): each visitor gets a private copy of the deal cards, and questions to
+# the analyst are capped per visitor.
 PUBLIC = os.environ.get("PUBLIC_MODE") == "1"
 MAX_QUESTIONS = int(os.environ.get("MAX_QUESTIONS_PER_VISITOR", "15"))
 if PUBLIC:
@@ -36,9 +37,12 @@ if PUBLIC:
         shutil.copytree(sites.SITES_DIR, st.session_state["sandbox"], dirs_exist_ok=True)
     sites.use_dir(st.session_state["sandbox"])
 
-SOURCE_TAG = {"you": "set by you", "default": "default", "zone data": "default from zone data", "what-if": "what-if"}
+SOURCE_TAG = {"you": "set by you", "found by analyst": "found by analyst", "default": "default",
+              "zone data": "default from zone data", "what-if": "what-if"}
 INTS = {"wait_years", "home_hours_per_day"}
 VERDICT_BOX = {"take it": st.success, "take it if": st.warning, "not as offered": st.error}
+ALL = "All developers"
+ss = st.session_state
 
 
 def money(x):
@@ -51,21 +55,27 @@ def show_chart(spec):
         st.warning(caption)
     else:
         st.caption(caption)
-        st.plotly_chart(fig, use_container_width=True, key=f"chart-{hash(str(spec))}-{st.session_state.get('chart_n', 0)}")
-        st.session_state["chart_n"] = st.session_state.get("chart_n", 0) + 1
+        ss["chart_n"] = ss.get("chart_n", 0) + 1
+        st.plotly_chart(fig, use_container_width=True, key=f"chart-{ss['chart_n']}")
+
+
+def refresh_inputs(sid):
+    """Forget the sidebar widgets' remembered values so they show the deal card as it now is."""
+    for k in [k for k in ss if str(k).startswith(f"{sid}:")]:
+        del ss[k]
 
 
 def save_input(sid, name, key):
-    v = st.session_state[key]
+    v = ss[key]
     if name == "permit_hours" and v == 0:
         v = None                                               # 0 in the box = no permit line
     elif name in INTS:
         v = int(v)
     err = inputs.validate(name, v)
     if err:
-        st.session_state["input_error"] = err
+        ss["input_error"] = err
     else:
-        sites.set_input(sid, name, v, "set in the app")
+        sites.set_input(sid, name, v, "set in the app", by="user")
 
 
 def input_widget(sid, row):
@@ -83,18 +93,30 @@ def input_widget(sid, row):
     st.caption(SOURCE_TAG[row["source"]] + (f": {row['note']}" if row.get("note") else ""))
 
 
-# ---- sidebar: the deal card ----------------------------------------------------------------------------------------
-all_sites = sites.list_sites()
-names = {s["site_id"]: f"{s['name']} ({s['developer']})" for s in all_sites}
+# ---- apply what the analyst asked the page to do (before any widget is drawn) --------------------------------------
+if ss.get("pending_site"):
+    target = ss.pop("pending_site")
+    target_dev = next((s["developer"] for s in sites.list_sites() if s["site_id"] == target), None)
+    if ss.get("developer") not in (ALL, target_dev):
+        ss["developer"] = ALL
+    ss["site"] = target
+
+# ---- sidebar: developer, site, deal card -----------------------------------------------------------------------------
 with st.sidebar:
     st.header("Deal card")
-    if st.session_state.get("site") not in names:
-        st.session_state["site"] = "example-pepco-200" if "example-pepco-200" in names else next(iter(names), None)
+    devs = [ALL] + sites.developers()
+    if ss.get("developer") not in devs:
+        ss["developer"] = ALL
+    dev = st.selectbox("Developer", devs, key="developer")
+    shown = sites.list_sites(None if dev == ALL else dev)
+    names = {s["site_id"]: f"{s['name']} ({s['developer']})" for s in shown}
+    if ss.get("site") not in names:
+        ss["site"] = "example-pepco-200" if "example-pepco-200" in names else next(iter(names), None)
     sid = st.selectbox("Site", list(names), format_func=names.get, key="site")
     with st.expander("New site"):
         with st.form("new_site", clear_on_submit=True):
             new_name = st.text_input("Site name")
-            developer = st.text_input("Developer")
+            developer = st.text_input("Developer", value="" if dev == ALL else dev)
             cat = data.zone_catalog()
             zone = st.selectbox("Grid zone", list(cat.zone), format_func=lambda z: f"{data.ZONE_NAMES.get(z, z)} [{z}]",
                                 index=list(cat.zone).index("PJM-DOM"))
@@ -105,17 +127,20 @@ with st.sidebar:
                 if "error" in made:
                     st.error(made["error"])
                 else:
-                    st.session_state["site"] = new_id
+                    ss["pending_site"] = new_id
                     st.rerun()
     if sid:
         card = tools.get_site(sid)
-        if st.session_state.get("input_error"):
-            st.error(st.session_state.pop("input_error"))
-        for row in [r for r in card["inputs"] if r["level"] == "simple"]:
-            input_widget(sid, row)
-        with st.expander("Advanced"):
-            for row in [r for r in card["inputs"] if r["level"] == "advanced"]:
-                input_widget(sid, row)
+        if ss.get("input_error"):
+            st.error(ss.pop("input_error"))
+        advanced = st.toggle("Show advanced inputs", key="show_advanced")
+        for group in inputs.GROUPS:
+            rows = [r for r in card["inputs"] if r["group"] == group and (advanced or r["level"] == "basic")]
+            if rows:
+                st.markdown(f"**{group}**")
+                for row in rows:
+                    input_widget(sid, row)
+        if advanced:
             st.caption(f"Home flex profile: {card['home_flex_source']}")
             up = st.file_uploader("Upload home flex CSV (month, hour, hvac_mw, ev_mw, wh_mw)", type="csv")
             if up is not None and st.button("Use this profile"):
@@ -124,25 +149,45 @@ with st.sidebar:
                     st.rerun()
                 except ValueError as e:
                     st.error(str(e))
-        if st.button("Reset to defaults"):
-            for row in card["inputs"]:
-                sites.set_input(sid, row["input"], None)
-            for k in [k for k in st.session_state if str(k).startswith(f"{sid}:")]:
-                del st.session_state[k]
-            st.rerun()
+        with st.expander(f"Saved cases ({len(card['cases'])})"):
+            for i, c in enumerate(card["cases"]):
+                st.markdown(f"**{c['name']}**: {c['what_if']}" + (f"  \n{c['note']}" if c.get("note") else ""))
+                b1, b2 = st.columns(2)
+                if b1.button("Preview", key=f"case-p-{i}"):
+                    ss["preview"] = {"site_id": sid, "what_if": c["what_if"], "label": c["name"]}
+                    st.rerun()
+                if b2.button("Delete", key=f"case-d-{i}"):
+                    sites.delete_case(sid, c["name"])
+                    st.rerun()
+            if not card["cases"]:
+                st.caption("Ask the analyst to save a scenario, or save a preview.")
+        with st.expander("Change history"):
+            for h in reversed(card["recent_changes"]):
+                what = h.get("input") or ""
+                new = (h.get("new") or {}).get("value", "default") if h["event"] == "set" else ""
+                st.caption(f"{h['at'][5:16]} · {h['event']} {what} {('→ ' + str(new)) if h['event'] == 'set' else ''} · by {h['by']}"
+                           + (" · undone" if h.get("undone") else ""))
+            if st.button("Undo last change"):
+                sites.undo(sid)
+                refresh_inputs(sid)
+                st.rerun()
         if PUBLIC:
-            st.caption("Demo: your sites and changes stay in this browser session.")
+            st.caption("Demo: your sites, changes and chats stay in this browser session.")
 
 if not sid:
     st.info("Create a site in the deal card to start.")
     st.stop()
 
-a = tools.analyze(sid)
+# ---- the answer: saved deal, or a preview the analyst (or a saved case) opened -----------------------------------------
+preview = ss.get("preview") if (ss.get("preview") or {}).get("site_id") == sid else None
+a = tools.analyze(sid, preview["what_if"] if preview else None)
 if "error" in a:
     st.error(a["error"])
     st.stop()
-chats = st.session_state.setdefault("chats", {})
-log = chats.setdefault(sid, [])
+chats = ss.setdefault("chats", {})
+if sid not in chats:
+    chats[sid] = sites.load_chat(sid)                          # the conversation is kept with the site
+log = chats[sid]
 last = next((t["memo"] for t in reversed(log) if t.get("memo")), None)
 
 st.markdown(f"#### {a['site_name']}  ·  {a['zone_name']} [{a['zone']}]  ·  {a['dc_mw']:,.0f} MW  ·  limit {a['limit_mw']:,.0f} MW")
@@ -150,6 +195,22 @@ chat_col, canvas = st.columns([2, 3], gap="large")
 
 # ---- right: the canvas --------------------------------------------------------------------------------------------
 with canvas:
+    if preview:
+        st.info(f"**Previewing: {preview['label']}** {preview['what_if']} · not saved")
+        p1, p2, p3 = st.columns(3)
+        if p1.button("Keep these settings"):
+            for k, v in preview["what_if"].items():
+                sites.set_input(sid, k, v, f"kept from preview: {preview['label']}", by="user")
+            ss.pop("preview")
+            refresh_inputs(sid)
+            st.rerun()
+        if p2.button("Save as a case"):
+            sites.save_case(sid, preview["label"], preview["what_if"])
+            ss.pop("preview")
+            st.rerun()
+        if p3.button("Discard"):
+            ss.pop("preview")
+            st.rerun()
     v, bh, ev, hm, cost = a["verdict"], a["backup_hours"], a["worst_event"], a["homes"], a["cost"]
     VERDICT_BOX[v["call"]](f"**{v['call'].upper()}**: {v['reason']}")
     st.caption(f"Cost doesn't decide this: about {money(cost['flex_per_yr'])} a year to cover the cuts, against "
@@ -164,7 +225,7 @@ with canvas:
     t[2].caption(f"up to {ev['cut_days_in_a_row']} cut days in a row")
     t[3].metric("Homes save", f"{hm['backup_hours_saved_worst_year']} h")
     t[3].caption("backup hours in the worst year · " + (f"~{hm['flex_mw_needed_for_permit']:,.0f} MW of home flex keeps it within the permit"
-                  if hm["flex_mw_needed_for_permit"] else "today's program; homes alone can't reach the permit line" if over
+                  if hm["flex_mw_needed_for_permit"] else "homes alone can't reach the permit line" if over
                   else "today's program") + f" · {hm['source']}")
 
     if last and last.get("compare"):
@@ -172,9 +233,9 @@ with canvas:
         st.markdown(f"**What changed with {cmp['what_if']}**" + ("  ·  verdict flipped" if cmp["verdict_changed"] else ""))
         st.dataframe(pd.DataFrame(cmp["rows"]).astype({"was": str, "now": str}), hide_index=True, use_container_width=True)
 
-    picked = (last or {}).get("charts") or [{"type": "worst_week", "site_id": sid}]
+    picked = (last or {}).get("charts") or [{"type": "worst_week"}]
     for spec in picked[:2]:
-        show_chart({**spec, "site_id": spec.get("site_id") or sid})
+        show_chart({**spec, "site_id": sid, "what_if": spec.get("what_if") or (preview or {}).get("what_if")})
 
     l, r = st.columns(2)
     with l:
@@ -187,16 +248,12 @@ with canvas:
         st.markdown(flip["summary"])
         st.caption("Confirm first: " + (flip["confirm_first"] or "nothing flips it") +
                    (f" · still defaults: {', '.join(a['defaults_in_use'])}" if a["defaults_in_use"] else ""))
-    with st.expander("More charts"):
-        other = st.radio("Chart", list(charts.CHART_TYPES), horizontal=True, format_func=lambda k: k.replace("_", " "))
-        days = tools.cut_days(sid, bh["worst_weather_year"], top=1)["days"]
-        show_chart({"type": other, "site_id": sid, "date": days[0]["date"] if days else "2025-07-15"})
 
 # ---- left: the analyst -------------------------------------------------------------------------------------------
 with chat_col:
-    st.markdown("**Ask the analyst**")
+    st.markdown("**Ask the analyst**: it can also change settings, preview scenarios, switch sites, save cases and look things up.")
     has_key = bool(os.environ.get("ANTHROPIC_API_KEY"))
-    asked = st.session_state.setdefault("asked", 0)
+    asked = ss.setdefault("asked", 0)
     if not has_key:
         st.info("The analyst needs ANTHROPIC_API_KEY (shell, .env, or host secrets). The canvas works without it.")
     elif PUBLIC:
@@ -204,8 +261,7 @@ with chat_col:
         if asked >= MAX_QUESTIONS:
             has_key = False
             st.info("You've used this session's questions. Reload the page to start again.")
-    box = st.container(height=520)
-    with box:
+    with st.container(height=520):
         for i, turn in enumerate(log):
             with st.chat_message(turn["role"]):
                 if turn["role"] == "user":
@@ -214,37 +270,48 @@ with chat_col:
                 m = turn["memo"]
                 st.markdown(f"**{m['headline']}**")
                 st.markdown(m["answer"])
-                if m["metrics"]:                                # compact cards: one line each, readable in a narrow column
+                if m.get("metrics"):                            # compact cards: one line each, readable in a narrow column
                     st.markdown("  \n".join(f"**{c['value']:,} {c['unit']}** · {c['label']}" for c in m["metrics"][:4]))
                 for j, p in enumerate(m.get("proposals", [])):
                     done = p.get("approved")
+                    st.caption(p.get("note", ""))
                     if st.button(f"Approve: save {p['name']} = {p['value']}" + (" (saved)" if done else ""), key=f"ok-{sid}-{i}-{j}", disabled=bool(done)):
-                        sites.set_input(p["site_id"], p["name"], p["value"], f"approved in chat: {p.get('note', '')}".strip(": "))
+                        sites.set_input(p["site_id"], p["name"], p["value"], p.get("note", ""), by=p.get("by", "chat"))
                         p["approved"] = True
-                        for k in [k for k in st.session_state if str(k).startswith(f"{sid}:")]:
-                            del st.session_state[k]
+                        sites.save_chat(sid, log)
+                        refresh_inputs(p["site_id"])
                         st.rerun()
                 if m.get("needs_human"):
                     st.warning("Flagged for a person: " + (" ".join(m.get("critic_flags", [])) or "outside what the tools cover, or uncertain"))
                 if m.get("follow_up"):
                     st.caption(f"Next: {m['follow_up']}")
-                with st.expander(f"How it got there ({m['seconds']}s)"):
-                    for s in m["steps"]:
+                with st.expander(f"How it got there ({m.get('seconds', '?')}s)"):
+                    for s in m.get("steps", []):
                         st.markdown(f"- {s['said']}" + (f" (error: {s['error']})" if s.get("error") else ""))
     starters = ["Should we take this flexible connection?", "What if the utility's limit is 100 MW lower?",
-                "How much home flex keeps the worst year under the permit?"]
+                "I'm new: 300 MW near Richmond, Virginia. Set it up and find what you can."]
     picked_q = None
     if not log and has_key:
         for q in starters:
             if st.button(q, use_container_width=True):
                 picked_q = q
-    q = st.chat_input("Ask about this deal, change a term, or describe a new site") or picked_q
+    q = st.chat_input("Ask, change a setting, preview a scenario, or describe a new site") or picked_q
     if q and has_key:
-        st.session_state["asked"] = asked + 1
+        ss["asked"] = asked + 1
         with st.spinner("Working through it..."):
-            history = []
-            for t_ in log[-6:]:
-                history.append({"role": t_["role"], "content": t_["content"] if t_["role"] == "user" else f"{t_['memo']['headline']} {t_['memo']['answer']}"})
+            history = [{"role": t_["role"], "content": t_["content"] if t_["role"] == "user" else f"{t_['memo']['headline']} {t_['memo']['answer']}"}
+                       for t_ in log[-6:]]
             memo = agent.run(q, site_id=sid, history=history)
         log += [{"role": "user", "content": q}, {"role": "assistant", "memo": memo}]
+        sites.save_chat(sid, log)
+        refresh_inputs(sid)                                    # the analyst may have changed settings
+        for action in memo.get("ui_actions", []):              # the analyst drives the page
+            if action.get("switch_site"):
+                ss["pending_site"] = action["switch_site"]
+                new_log = chats.setdefault(action["switch_site"], sites.load_chat(action["switch_site"]))
+                if not new_log:                                # carry the exchange into the new site's chat
+                    new_log += log[-2:]
+                    sites.save_chat(action["switch_site"], new_log)
+            if action.get("preview"):
+                ss["preview"] = action["preview"]
         st.rerun()

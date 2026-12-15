@@ -11,7 +11,10 @@ The agentic patterns, each in one place:
                        the answer must stay short. One chance to fix, then flagged.
   STRUCTURED OUTPUT    submit_memo schema
   GENERATIVE UI        the memo picks metric cards and charts from a fixed block library (charts.py)
-  HUMAN IN THE LOOP    propose_input: nothing is saved to the deal card until the user approves in the app
+  HUMAN IN THE LOOP    propose_input: inferred or web-found values are saved only when the user clicks Approve
+  APP CONTROL          set_input / undo_last_change / preview_scenario / switch_site / save_case: the chat drives the
+                       page; tools return "ui" actions the app applies after the run
+  RESEARCH             web_search (Anthropic server tool): find facts for a new user's site, cite the link, propose them
   MEMORY               short-term: chat history; long-term: the deal card (sites.py)
   TRACING              traces/agent_trace.jsonl
 """
@@ -24,7 +27,7 @@ from pathlib import Path
 
 import anthropic
 
-from . import charts, inputs, tools
+from . import charts, inputs, sites, tools
 
 ROOT = Path(__file__).resolve().parent.parent
 if not os.environ.get("ANTHROPIC_API_KEY") and (ROOT / ".env").exists():          # read a local .env, never print it
@@ -52,9 +55,15 @@ How you work:
 3. Run the tools. analyze gives the verdict and the numbers. For an input change, use compare with what_if so the user
    sees was -> now. Use what_would_flip to say what to confirm first. Use solve_for to turn a goal into a design
    ("how much home flex keeps the worst year under the permit?").
-4. A lasting fact about the user's site (from their permit, offer letter or own numbers): propose_input, with a note.
-   It is saved only if the user approves.
-5. Finish with submit_memo. The verdict must be exactly the tool's. Lead with it in one line, then about 100 words
+4. You drive the app. When the user explicitly tells you to change a setting ("set the limit to 5,600"), use set_input:
+   the page updates and they can undo. For a hypothetical ("what if the limit were 5,600?"), use preview_scenario: the whole
+   page shows it and the user keeps or discards it. "Save this as ..." -> save_case. "Open / switch to <site>" -> switch_site.
+   "Undo" -> undo_last_change. To show a specific day, attach the day chart with its date.
+5. For a new user or site, set it up (find_zone, create_site), then research what you can't know from the data: use
+   web_search for the utility's large-load or flexible-connection terms, local air-permit hours for backup generators,
+   and any home-flexibility program in the zone. Propose each value you find with propose_input, with a short note and
+   the source link; the user approves before it is saved. Never set_input from web findings.
+6. Finish with submit_memo. The verdict must be exactly the tool's. Lead with it in one line, then about 80 words
    (never more than 150): the deciding numbers, what to confirm first, nothing else.
    Pick up to 4 metric cards and up to 2 charts that show the answer best.
 
@@ -82,12 +91,19 @@ def _spec(name, props=None, required=("site_id",), what_if=False, description=No
 TOOL_SPECS = [
     {"name": "note_plan", "description": "Write your plan (2-4 short steps) before using other tools. Shown to the user.",
      "input_schema": {"type": "object", "properties": {"steps": {"type": "array", "items": {"type": "string"}}}, "required": ["steps"]}},
+    {"name": "list_sites", "description": tools.list_sites.__doc__.strip(), "input_schema": {"type": "object", "properties": {}}},
     {"name": "find_zone", "description": tools.find_zone.__doc__.strip(),
      "input_schema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}},
     _spec("create_site", {"name": {"type": "string"}, "developer": {"type": "string"}, "zone": {"type": "string"}, "dc_mw": {"type": "number"}},
           ("site_id", "name", "developer", "zone")),
-    _spec("propose_input", {"name": {"type": "string", "enum": list(inputs.BY_NAME)}, "value": {}, "note": {"type": "string"}},
+    _spec("propose_input", {"name": {"type": "string", "enum": list(inputs.BY_NAME)}, "value": {}, "note": {"type": "string"},
+                            "source_url": {"type": "string"}}, ("site_id", "name", "value")),
+    _spec("set_input", {"name": {"type": "string", "enum": list(inputs.BY_NAME)}, "value": {}, "note": {"type": "string"}},
           ("site_id", "name", "value")),
+    _spec("undo_last_change"),
+    _spec("preview_scenario", {"label": {"type": "string"}}, ("site_id", "what_if"), what_if=True),
+    _spec("save_case", {"name": {"type": "string"}, "note": {"type": "string"}}, ("site_id", "name", "what_if"), what_if=True),
+    _spec("switch_site"),
     _spec("analyze", what_if=True),
     _spec("compare", required=("site_id", "what_if"), what_if=True),
     _spec("what_would_flip"),
@@ -113,6 +129,7 @@ TOOL_SPECS = [
          "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
          "needs_human": {"type": "boolean", "description": "True if out of scope or the data looked wrong."}}}},
 ]
+WEB_SEARCH = {"type": "web_search_20260209", "name": "web_search", "max_uses": 4}    # Anthropic runs this tool server-side
 FUNCS = {s["name"]: getattr(tools, s["name"]) for s in TOOL_SPECS if s["name"] not in ("note_plan", "submit_memo")}
 
 TRAIL = {   # plain words for each step, shown in the app
@@ -125,6 +142,12 @@ TRAIL = {   # plain words for each step, shown in the app
     "what_would_flip": lambda a: "Checked which input would flip the verdict",
     "solve_for": lambda a: f"Solved for {a.get('lever')} so {a.get('goal')} meets {a.get('target')}",
     "day_detail": lambda a: f"Looked at {a.get('date')} hour by hour",
+    "set_input": lambda a: f"Changed {a.get('name')} to {a.get('value')} (you can undo)",
+    "undo_last_change": lambda a: "Undid the last change",
+    "preview_scenario": lambda a: f"Previewed {a.get('label') or a.get('what_if')} on the page",
+    "save_case": lambda a: f"Saved case '{a.get('name')}'",
+    "switch_site": lambda a: f"Opened {a.get('site_id')}",
+    "web_search": lambda a: f"Searched the web: {a.get('query')}",
 }
 
 
@@ -181,8 +204,24 @@ def critique(memo, outputs, question):
         problems.append(f"the verdict must be the tool's latest: '{calls[-1]}', not '{memo.get('verdict')}'.")
     minor = []
     if len(memo.get("answer", "").split()) > MAX_WORDS:
-        minor.append(f"the answer is {len(memo['answer'].split())} words; keep it to {MAX_WORDS}.")
+        minor.append(f"the answer is {len(memo['answer'].split())} words; cut it to about 100 (limit {MAX_WORDS}).")
     return problems, minor
+
+
+def _context(site_id):
+    """What the analyst knows before reading the question: the selected site, its cases, and the user's recent changes
+    in the app (so it knows about clicks it didn't see)."""
+    others = "; ".join(f"{s['site_id']} = {s['name']} ({s['developer']}, {s['zone']})" for s in sites.list_sites())
+    if not site_id:
+        return f"Selected site: none. The user's sites: {others or 'none'}."
+    try:
+        site = sites.load(site_id)
+    except (KeyError, ValueError):
+        return f"Selected site: {site_id} (not found)."
+    recent = [f"{h['event']} {h.get('input', '')} by {h['by']}: {h.get('note', '')}".strip() for h in site["history"][-5:]]
+    cases = [c["name"] for c in site["cases"]]
+    return (f"Selected site: {site_id} ({site['name']}, {site['zone']}). Saved cases: {cases or 'none'}. "
+            f"Recent changes in the app, oldest first: {recent or 'none'}. The user's sites: {others}.")
 
 
 def _trace(record):
@@ -195,19 +234,29 @@ def _trace(record):
 def run(question, site_id=None, history=None, client=None, verbose=False):
     """Answer one question about the selected site (may be None). history: earlier text turns of this chat."""
     client = client or anthropic.Anthropic()
-    messages = list(history or []) + [{"role": "user", "content": f"Selected site: {site_id or 'none'}.\n\n{question}"}]
+    messages = list(history or []) + [{"role": "user", "content": f"{_context(site_id)}\n\n{question}"}]
     steps, outputs, plan, proposals, critiques, started = [], [], [], [], [], time.time()
-    last_compare = None
+    last_compare, ui_actions = None, []
     memo = None
     for turn in range(MAX_TURNS):
         resp = client.beta.messages.create(
-            model=MODEL, max_tokens=16000, system=SYSTEM, tools=TOOL_SPECS, messages=messages,
+            model=MODEL, max_tokens=16000, system=SYSTEM, tools=TOOL_SPECS + [WEB_SEARCH], messages=messages,
             output_config={"effort": "medium"},
             betas=["server-side-fallback-2026-07-01"], fallbacks="default")      # a declined request retries on a fallback model
         if resp.stop_reason in ("refusal", "max_tokens"):
             memo = {"verdict": "none", "headline": f"Stopped: {resp.stop_reason}.", "answer": "", "confidence": "low", "needs_human": True}
             break
         messages.append({"role": "assistant", "content": resp.content})      # keep every block (thinking too) unchanged
+        for block in resp.content:                                           # web search runs on Anthropic's side
+            if block.type == "server_tool_use" and block.name == "web_search":
+                steps.append({"tool": "web_search", "input": dict(block.input), "said": TRAIL["web_search"](dict(block.input)), "ms": 0, "error": None})
+                if verbose:
+                    print(f"[{turn}] {steps[-1]['said']}")
+            elif block.type == "text":                                       # cited web text counts as a source for the critic
+                for c in getattr(block, "citations", None) or []:
+                    outputs.append({"cited": getattr(c, "cited_text", ""), "url": getattr(c, "url", "")})
+        if resp.stop_reason == "pause_turn":                                 # a long server-side search: let it continue
+            continue
         results, submitted = [], None
         for block in resp.content:
             if block.type != "tool_use":
@@ -227,8 +276,10 @@ def run(question, site_id=None, history=None, client=None, verbose=False):
                     out = {"error": str(e)}
             if block.name == "propose_input" and "proposed" in out:
                 proposals.append(out["proposed"])
-            if block.name == "compare" and "rows" in out:
+            if block.name in ("compare", "preview_scenario") and "rows" in out:
                 last_compare = out                            # the app shows it as was -> now
+            if isinstance(out, dict) and out.get("ui"):
+                ui_actions.append(out["ui"])                  # the app applies these after the run
             steps.append({"tool": block.name, "input": args, "said": TRAIL.get(block.name, lambda a: block.name)(args),
                           "ms": round(1000 * (time.time() - t0)), "error": out.get("error")})
             outputs.append(out)
@@ -258,7 +309,7 @@ def run(question, site_id=None, history=None, client=None, verbose=False):
         memo = {"verdict": "none", "headline": "Stopped: hit the turn limit.", "answer": "", "confidence": "low", "needs_human": True}
     memo.setdefault("metrics", [])
     memo.setdefault("charts", [])
-    memo.update({"plan": plan, "steps": steps, "proposals": proposals, "critiques": critiques, "compare": last_compare,
+    memo.update({"plan": plan, "steps": steps, "proposals": proposals, "critiques": critiques, "compare": last_compare, "ui_actions": ui_actions,
                  "seconds": round(time.time() - started, 1)})
     _trace({"time": datetime.now().isoformat(timespec="seconds"), "site": site_id, "question": question,
             "memo": {k: v for k, v in memo.items() if k != "steps"}, "steps": steps})
