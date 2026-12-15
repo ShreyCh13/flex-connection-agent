@@ -129,37 +129,54 @@ with right:
                f"NPV of connecting now minus waiting: {money(val['npv_range_usd'][0])}–{money(val['npv_range_usd'][1])} "
                f"at {a['discount_rate_pct']:g}%.")
 
-    st.markdown("**One week of load against the limit**")
+    st.markdown("**A cut day, hour by hour**")
     h = table.hours(a)
     y1 = h[h.wait_year == 1]
     year = st.segmented_control("Weather year", list(data.YEARS), default=data.YEARS[-1], key="year",
                                 label_visibility="collapsed") or data.YEARS[-1]
     hy = y1[y1.weather_year == year]
-    by_day = hy.groupby("date").cut_mw.sum()
-    centre = by_day.idxmax() if by_day.max() > 0 else hy.loc[hy.temp_f.idxmax(), "date"]
-    days = sorted(hy.date.unique())
-    i = days.index(centre)
-    wk = hy[hy.date.isin(days[max(0, i - 3): i + 4])].reset_index(drop=True)
-    t = pd.to_datetime(wk.date.astype(str)) + pd.to_timedelta(wk.hour, unit="h")
-    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.55, 0.45], vertical_spacing=0.06)
-    # Neutral colours: nothing here is "good" or "bad", just where each MW comes from.
-    fig.add_scatter(x=t, y=wk.zone_mw, name="Zone load", line=dict(width=1.5, color="#4c78a8"), row=1, col=1)
-    fig.add_scatter(x=t, y=wk.zone_mw + a["dc_mw"], name="Zone + site", line=dict(width=1, dash="dot", color="#4c78a8"), row=1, col=1)
-    fig.add_scatter(x=t, y=wk.limit_mw, name="Zone limit", line=dict(width=1, color="#888888"), row=1, col=1)
-    # The site's MW each hour, split so the parts add up to the site: grid (no cut) + grid made room for by homes
-    # + backup + paused = site size.
-    parts = (("Site on grid", a["dc_mw"] - wk.cut_mw, "#bab0ac"), ("On grid: homes made room", wk.homes_cover_mw, "#72b7b2"),
-             ("Backup", wk.backup_mw, "#9d755d"), ("Paused", wk.pause_mw, "#b279a2"))
-    for name, y_, colour in parts:
-        fig.add_bar(x=t, y=y_, name=name, marker_color=colour, marker_line_width=0, row=2, col=1)
-    fig.add_scatter(x=t, y=wk.homes_avail_mw, name="Homes could turn down", line=dict(width=1, dash="dash", color="#72b7b2"), row=2, col=1)
-    fig.update_layout(barmode="stack", bargap=0, height=420, margin=dict(l=0, r=0, t=10, b=0),
-                      legend=dict(orientation="h", y=-0.12, font=dict(size=10)))
-    fig.update_yaxes(title_text="MW", row=1, col=1)
-    fig.update_yaxes(title_text="Site MW", row=2, col=1)
-    st.plotly_chart(fig, width="stretch")
-    st.caption(f"Week around {centre} ({year} weather), the day with the most cut MWh. Temperatures that week: "
-               f"{wk.temp_f.min():.0f}–{wk.temp_f.max():.0f}°F.")
+    by_day = hy.groupby("date").cut_mw.sum().sort_values(ascending=False)
+    cut_days = by_day[by_day > 0]
+    if len(cut_days):
+        options = list(cut_days.index[:15])                 # the worst cut days of that year, worst first
+        label = lambda d: f"{pd.Timestamp(d):%a %b %d} · {cut_days[d]:,.0f} MWh cut"
+    else:
+        options = [hy.loc[hy.temp_f.idxmax(), "date"]]       # no cuts at all: show the hottest day
+        label = lambda d: f"{pd.Timestamp(d):%a %b %d} · hottest day, no cuts"
+    day = st.selectbox("Day", options, format_func=label, key=f"day_{year}", label_visibility="collapsed")
+    d = hy[hy.date == day].sort_values("hour")
+    x = d.hour - 1                                          # hour starting: 0 = midnight-1am
+    with_site = d.zone_mw + a["dc_mw"]
+
+    # Top: zone load + the site against the limit; the shaded part above the limit is what the site must cut.
+    # Bottom: that cut, hour by hour, split into who covers it. Neutral colours: nothing is "good" or "bad".
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.55, 0.45], vertical_spacing=0.08,
+                        subplot_titles=("Zone load + the site, against the limit", "The site's cut: who covers each hour"))
+    fig.add_scatter(x=x, y=d.limit_mw, name="Zone limit", line=dict(width=1.5, color="#888888", dash="dash"), row=1, col=1)
+    fig.add_scatter(x=x, y=with_site.clip(lower=d.limit_mw), fill="tonexty", fillcolor="rgba(157,117,93,0.35)",
+                    line=dict(width=0), name="Over the limit (site cuts this)", hoverinfo="skip", row=1, col=1)
+    fig.add_scatter(x=x, y=with_site, name="Zone load + site", line=dict(width=2, color="#4c78a8"), row=1, col=1)
+    for name, y_, colour in (("Homes turn down", d.homes_cover_mw, "#72b7b2"), ("Onsite backup", d.backup_mw, "#9d755d"),
+                             ("Paused compute", d.pause_mw, "#b279a2")):
+        fig.add_bar(x=x, y=y_, name=name, marker_color=colour, marker_line_width=0, row=2, col=1)
+    lo = min(with_site.min(), d.limit_mw.min())
+    fig.update_yaxes(range=[lo - 0.05 * (with_site.max() - lo + 200), with_site.max() + 100], title_text="MW", row=1, col=1)
+    fig.update_yaxes(range=[0, a["dc_mw"] * 1.05], title_text="MW", row=2, col=1)
+    fig.update_xaxes(tickvals=list(range(0, 24, 3)), ticktext=[f"{h_}:00" for h_ in range(0, 24, 3)], range=[-0.5, 23.5])
+    fig.update_layout(barmode="stack", bargap=0.15, height=460, margin=dict(l=0, r=0, t=30, b=0), dragmode=False,
+                      legend=dict(orientation="h", y=-0.1, font=dict(size=11)), hovermode="x unified")
+    fig.update_annotations(font_size=12)
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False, "scrollZoom": False})
+
+    cut_h = d[d.cut_mw > 0]
+    if len(cut_h):
+        st.caption(f"{pd.Timestamp(day):%b %d}, {year} weather: the site was over the limit for {len(cut_h)} hours "
+                   f"({cut_h.hour.min() - 1}:00–{cut_h.hour.max()}:00), up to {d.temp_f.max():.0f}°F. Of the "
+                   f"{d.cut_mw.sum():,.0f} MWh cut, homes covered {d.homes_cover_mw.sum():,.0f}, backup "
+                   f"{d.backup_mw.sum():,.0f} and pausing {d.pause_mw.sum():,.0f}. Homes can be called at most "
+                   f"{a['home_hours_per_day']:g} hours a day.")
+    else:
+        st.caption(f"No cuts in the {year} weather year with these assumptions; this is its hottest day.")
 
     for k, pin in enumerate(ss.pins):
         st.markdown(f"**{pin['title']}**")
