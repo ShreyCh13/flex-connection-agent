@@ -1,0 +1,15 @@
+{
+  "site_id": "example-pepco-200",
+  "name": "Pepco 200 MW (the brief's case)",
+  "developer": "Developer A",
+  "zone": "PJM-PEP",
+  "inputs": {
+    "dc_mw": {
+      "value": 200,
+      "note": "given at setup",
+      "set_on": "2026-12-14"
+    }
+  },
+  "home_flex_file": null,
+  "created": "2026-12-14"
+}

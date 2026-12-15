@@ -1,4 +1,6 @@
-"""GENERATED data: MW of enrolled home load that can be turned down, by device x month x hour (EST hour-ending 1-24).
+"""Data prep (run offline). Writes data/sample_home_flex.csv: a SIMULATED sample home-flexibility program.
+
+GENERATED data: MW of enrolled home load that can be turned down, by device x month x hour (EST hour-ending 1-24).
 Assumptions (defensible, not measured):
 - HVAC: biggest lever. Summer AC (Jun-Sep) peaks late afternoon (hr 15-20) when homes are occupied and hot, ~45 MW max in Jul/Aug.
   Winter heat pumps/resistance heat peak on cold mornings (hr 6-9) and evenings, ~22 MW max in Jan. Shoulder months small.
@@ -22,6 +24,7 @@ for m in range(1, 13):
         rows.append(dict(month=m, hour=h, hvac_mw=round(hvac, 1), ev_mw=round(ev, 1), wh_mw=round(wh, 1)))
 df = pd.DataFrame(rows)
 df["total_mw"] = df[["hvac_mw", "ev_mw", "wh_mw"]].sum(axis=1).round(1)
-df.to_csv(__file__.replace("make_home_flex.py", "home_flex.csv"), index=False)
+from pathlib import Path
+df.to_csv(Path(__file__).resolve().parent.parent / "data" / "sample_home_flex.csv", index=False)
 print(df.loc[df.total_mw.idxmax()].to_dict())
 print(df.pivot(index="hour", columns="month", values="total_mw").loc[[8, 14, 18, 21]].to_string())

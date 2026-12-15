@@ -1,183 +1,140 @@
-# Flexible grid connection agent: 200 MW data center
+# Flexible connection analyst
 
-A data center developer can connect a 200 MW site **now** on a flexible connection: in any hour where zone load
-plus the data center goes over the zone limit, the site must cut its grid draw by the excess. Enrolled homes can
-turn down HVAC, EV chargers and water heaters for up to 4 hours a day to share the cut. The alternative is
-waiting about **4 years** for a network upgrade.
+An agent that tells a data center developer what a **flexible grid connection** means for their site, and whether
+it beats waiting for a full upgrade.
 
-This repo answers the developer's question three ways, all from the same calculation engine:
-
-- **An app** (`app.py`) with charts for each part of the answer, and sliders to change any input.
-- **An agent** (`agent.py`) that answers plain-English questions ("what if homes cost $300?").
-- **MCP tools** (`mcp_server.py`), so any MCP client can call the engine directly.
+Under a flexible connection, the site connects now, but in any hour where zone load plus the site would exceed the
+zone limit, it must cut its grid draw. Enrolled homes (HVAC, EV chargers, water heaters) can turn down for a few hours
+a day to share the cut. For any site, the agent answers five questions:
+1. How often would we be cut, and when?
+2. How much of that can local homes cover?
+3. What is left for us?
+4. What is the cheapest way to cover what is left?
+5. What does that cost compared with waiting?
 
 ![app](docs/app.jpg)
 
-## The answer (base case, from `tools.scenario_summary()`)
+## What makes it a product, not a one-off model
 
-Zone: **PJM Pepco (DC/Maryland)**. Its 2025 peak was 6,113 MW, so the limit is 5,763 MW, and the site cuts whenever
-zone load is above **5,563 MW**. Results are an expected year across 4 real weather years (2022–2025).
+- **Any developer, any site.** Each developer keeps site profiles. The product covers 83 US grid zones out of the
+  box (PJM, ERCOT, CAISO, NYISO, ISO-NE, MISO, SPP), using real hourly load. A new site takes a name, a zone and a size.
+- **Good defaults, every input overridable.** Five simple inputs come first; everything else is advanced and pre-filled.
+  Every value shows where it came from: *set by you*, *default*, *default from zone data*, or *what-if*. The product
+  lists which defaults are still in use.
+- **It tells you what to confirm first.** A sensitivity test pushes each assumption low and high, and ranks them by how
+  much they move the answer. Example: for the Pepco site it is backup cost; for the Dominion site, zone load growth.
+- **The agent does the analyst's work.** It sets up a site from a plain description, pulls the zone's data, runs the
+  analysis, tests what matters, picks the charts, and remembers confirmed facts ("our permit allows 100 backup hours").
+- **Every number is traceable.** The model never does arithmetic. Every number comes from a tool, and a guardrail
+  flags any answer with a number no tool produced.
 
-| Question | Answer |
-|---|---|
-| **1. How often are we cut, and when?** | **55 h and 7,905 MWh a year**, on about 13 days. Ranges from 24 h (2022) to 89 h (2024); a bad (P90) year is 13,636 MWh. Nearly all on **Jun–Sep afternoons, 1–7 pm EST**, peaking in July. Cold snaps can add a few winter-morning hours (Jan 2025). The worst day was Jun 24, 2025 (heat dome): 8 h, 1,393 MWh. |
-| **2. How much can homes cover, and when?** | **1,667 MWh a year (21% of cuts)** over about 40 hours, mostly AC (1,360 MWh) on summer evenings, when home flex is largest. Midday cut hours get little help. |
-| **3. What is left for us?** | **6,238 MWh a year over about 48 h**, at up to the full 200 MW. So you need backup or pausable load equal to the whole site. |
-| **4. Cheapest way to cover it?** | **Homes first, then onsite backup: $1.81M a year.** Backup runs about 48 h a year, inside a typical 100 h diesel permit. Pausing compute instead costs $3.99M a year. |
-| **5. Flex vs waiting** | **Flexible connection: $7.2M over 4 years** (bad-year pace $12.5M), about $1/MWh of data center load. **Waiting: $4.2B** of lost margin (200 MW × 8,760 h × $600 × 4 yrs). **Take the flexible connection.** |
+The data shipped here shows what the product can do. It is not the end state: data sources plug in behind
+one adapter (see [Data](#data)).
 
-**Things that change the answer** (all available as sliders or questions to the agent):
-- **Load growth.** At 1.5%/yr, cut hours double by year 4 (54 → 109 h), and a bad year's backup runs past 100 h from year 3.
-- **How home MW count.** In about 28 h a year, the zone *alone* is over the limit. The brief says every home MW is one MW the DC doesn't cut (default, 21% covered). If instead homes only count when they actually keep the zone under the limit (`homes_rule="physical"`), they cover 11%.
-- **Forecast error.** Homes are called ahead of time. With a typical 3% day-ahead miss they cover 16.5%, and some calls land in hours that didn't need them.
+## How it works
+
+```
+   developer ──► app.py (chat + metric cards + charts + inputs)        any MCP client
+                    │                                                        │
+                    ▼                                                        ▼
+            flexconnect/agent.py  ── Claude picks tools, writes the answer ── mcp_server.py
+                    │   system prompt · guardrails · tracing · submit_answer schema
+                    ▼
+            flexconnect/tools.py   find_zone · create_site · set_input · analyze · breakdown · cut_days
+                    │              day_detail · cover_options · yearly_outlook · sensitivity · compare_sites
+        ┌───────────┼──────────────────┬──────────────────────┐
+        ▼           ▼                  ▼                      ▼
+   inputs.py    engine.py          sites.py               data.py
+   defaults,    hourly model:      site profiles          adapters: zone load (EIA-930),
+   sources,     limit → cuts →     (long-term memory)     home flex (sample or uploaded)
+   validation   homes → left →
+                cover → cost
+```
+
+### The agent
+
+| Part | Where | What it does |
+|---|---|---|
+| Model | `agent.py` | Claude Opus 5.5 in a tool-use loop, with server-side refusal fallback |
+| Workflow | `SYSTEM` in `agent.py` | Know the site (set it up if new, asking only what is missing) → answer with tools → say which defaults matter → save lasting facts, keep what-ifs separate → answer with metric cards, charts and a next question |
+| Tools | `tools.py` | 14 tools: site setup, analysis, sensitivity, comparison, data checks |
+| Memory | `sites.py` | Short term: the chat. Long term: one profile per site, holding each confirmed input with a note on its source |
+| Guardrails | `inputs.validate`, `agent.ungrounded` | Inputs checked against allowed ranges. Metric cards must match a tool result. Turn limit. `needs_human` when out of scope |
+| Output | `submit_answer` | answer, up to 4 metric cards, up to 2 charts (chosen from 7 types), inputs changed, follow-up, confidence, needs_human |
+| Tracing | `traces/agent_trace.jsonl` | Every question, tool call (input, time, error) and answer |
+| Evals | `evals.py` | 17 tool evals and 6 loop evals offline (23/23 pass); 6 live agent evals with an API key |
+
+### Inputs and defaults
+
+| Input | Level | Default | Source of the default |
+|---|---|---|---|
+| Data center size | simple | 200 MW, flat | typical AI or cloud site |
+| Zone limit | simple | zone's 2025 peak − 350 MW | zone data (replace with the utility's offer) |
+| Upgrade wait | simple | 4 years | default |
+| Pausing compute | simple | $600/MWh lost margin | default |
+| Onsite backup | simple | $250/MWh | default |
+| Home turn-down | advanced | $150/MWh, up to 4 h a day | default |
+| Home flex at its best hour | advanced | sample program scaled to the zone (1.07% of peak) | zone data (replace with enrolled MW or upload a profile) |
+| How home MW count | advanced | every home MW = one site MW not cut | default (alternative: physical) |
+| Backup capacity / run-hour cap | advanced | full site / none | default (permits often cap at about 100 h) |
+| Load growth, forecast error, weather years | advanced | 0%/yr, 0%, 2022–2025 | default |
+
+### Data
+
+| Data | Status | Adapter |
+|---|---|---|
+| Hourly zone load, 83 zones, 2022–2025 | **REAL**, EIA-930 by sub-region (`scripts/fetch_eia.py`) | `data.weather_case`, `data.zone_quality` |
+| Home flexibility by device × month × hour | **SIMULATED** sample program (`scripts/make_sample_home_flex.py`), or the developer's own CSV | `data.home_flex` |
+
+Each real year is one weather case, rescaled to 2025 energy, so cases differ by weather, not zone size. Data
+problems (null or missing hours) are reported by `data_check`, never hidden. New sources plug in behind `data.py`:
+a utility's hourly limits, measured device-level home flexibility, prices.
 
 ## Run it
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/python evals.py                      # regression set (tool + loop evals offline)
-.venv/bin/streamlit run app.py                 # the app, http://localhost:8501
-cp .env.example .env                           # add ANTHROPIC_API_KEY for the agent
-.venv/bin/python agent.py "How many hours would we be cut, and what does it cost to cover them?"
+.venv/bin/python evals.py                                # regression set
+.venv/bin/streamlit run app.py                           # the product, http://localhost:8501
+cp .env.example .env                                     # add ANTHROPIC_API_KEY to talk to the analyst
+.venv/bin/python -m flexconnect.agent "Which of our assumptions matters most?"
 ```
 
-The processed load file is in the repo. To rebuild it from EIA: `.venv/bin/python data/fetch_eia.py`.
-
-## Architecture
+## Repository layout
 
 ```
-                 question (app chat or CLI)
-                            │
-                ┌───────────▼───────────┐   system prompt: role + rules
-   memory.json ─►   agent.py  (Claude)  │   guardrails: turn limit, input checks,
-   chat history ─►  tool-use loop       │   every number must come from a tool
-                └───┬───────────────▲───┘
-            tool call│               │tool result (small dict)
-                ┌────▼───────────────┴────┐
-                │        tools.py         │  ◄── app.py calls the same functions
-                │  limit → cuts → homes → │  ◄── mcp_server.py exposes them over MCP
-                │  left → cover → cost    │
-                └────▲───────────────▲────┘
-       REAL zone load │               │ SIMULATED home flex + forecast error
-   data/pep_load_2022_2025.parquet    data/home_flex.csv
-                            │
-             submit_answer (fixed schema) → traces/agent_trace.jsonl
+app.py                    the product page
+flexconnect/              the product (runtime)
+  agent.py tools.py         the agent and what it can call
+  engine.py inputs.py       the hourly model; inputs, defaults and their sources
+  sites.py data.py          site profiles (memory); data adapters
+  charts.py                 the charts the agent can attach
+mcp_server.py             the same tools over MCP
+evals.py                  regression set
+sites/                    example site profiles (three developers, three zones; illustrative inputs noted)
+data/                     shipped data: real zone load (parquet), sample home flex (csv)
+scripts/                  offline data prep: fetch EIA-930, generate the sample home flex
 ```
 
-**The split:** the model decides *which* tool to call and writes the explanation. The code does every calculation.
-The agent can't invent a number: a guardrail checks each number in the answer against the tool results, and flags
-the answer for a human if one doesn't match.
+## Example: the brief's case
 
-### The agent's parts
+Pepco zone, 200 MW, all defaults (`sites/example-pepco-200.json`):
 
-| Part | Here | What it does |
-|---|---|---|
-| Model | `claude-opus-5-5` (`agent.py`) | Reads the question, picks tools, writes the answer. Server-side refusal fallback is on. |
-| Instructions | `SYSTEM` in `agent.py` | Role, which tool for which question, how to map input changes, scope limits. |
-| Tools | `tools.py`, schemas in `TOOL_SPECS` | Plain Python functions returning small dicts (table below). |
-| Memory | short-term: chat history. Long-term: `memory.py` → `memory.json` | Saves client-confirmed facts (e.g. "permit allows 100 backup hours"), which are applied to every later answer. |
-| Guardrails | `tools.validate`, `ungrounded_numbers`, `MAX_TURNS` | Rejects unknown or out-of-range inputs, catches numbers the tools never produced, stops runaway loops, sets `needs_human` when out of scope. |
-| Output schema | `submit_answer` | `answer`, `key_numbers` (each with the tool it came from), `inputs_changed`, `confidence`, `needs_human`. |
-| Tracing | `traces/agent_trace.jsonl` | Every question, tool call (input, time, error) and answer. |
-| Evals | `evals.py` | Tool evals and loop evals offline; live agent evals when an API key is set. |
-| Interfaces | `app.py`, `agent.py` CLI, `mcp_server.py` | Same engine behind all three. |
+| | Expected year |
+|---|---|
+| Cuts | 55 h, 7,905 MWh, mostly summer afternoons |
+| Homes cover | 21% (mostly AC, evenings) |
+| Left for the site | 6,238 MWh, up to 200 MW |
+| Cheapest cover | homes, then backup: $1.81M a year |
+| Flex vs waiting | $7.2M over 4 years vs $4.2B of lost margin |
+| Confirm first | onsite backup cost; the recommendation holds under every test |
 
-### Tools
+## What comes next
 
-| Tool | Returns | Answers |
-|---|---|---|
-| `scenario_summary(overrides)` | The full answer above, plus flags and the inputs used | Most questions |
-| `breakdown(overrides, by)` | MWh split homes / backup / pause, by month or hour of day | "When?" |
-| `cut_days(weather_year)` | Every cut day, worst first | "Which days?" |
-| `day_detail(date)` | One day hour by hour: load, forecast, homes, DC cut, cost | Daily operations view |
-| `cover_options(overrides)` | Cost of backup-first, capped backup, pause-only; the cheapest | "Cheapest way to cover?" |
-| `yearly_outlook(overrides)` | Each wait year with growth: cut hours P50/P90, backup hours, cost | Planning view |
-| `data_check()` | Hours, nulls, duplicates, peaks of the real data | "Can I trust the data?" |
-| `remember_assumption` / `forget_assumption` | Saved inputs | Long-term memory |
-
-Every input can be changed through `overrides`, for example `{"home_cost": 300}`, `{"peak_offset_mw": 450}`,
-`{"growth_pct": 1.5}` or `{"backup_hour_cap": 100}`. See `tools.DEFAULTS` for the full list.
-
-### How the engine works (`tools.py`)
-
-For each real weather year and each year of the wait:
-1. **Over the limit**: `zone + 200 − limit`. The DC cuts up to its own 200 MW.
-2. **Homes**: on each day, pick up to 4 hours where calling homes saves the most money, using the forecast
-   (perfect foresight by default). Call them only if $150/MWh beats the alternative.
-3. **Settle on actual load**: what's left for the DC = cut − homes.
-4. **Cover**: the cheaper of backup ($250, up to backup MW and any hour cap) first, then pausing ($600).
-5. **Average** across 4 weather years × 4 wait years (× forecast draws) for the expected year; P90 for a bad year.
-
-There are **two time horizons**:
-- **Planning** (`yearly_outlook`): how much the grid can serve each year as load grows.
-- **Operations** (`day_detail`, forecast-error slider): homes are scheduled on a forecast, then settled on what actually happened.
-
-## Data: real vs simulated
-
-| Data | Status | Source / method |
-|---|---|---|
-| Hourly zone load 2022–2025 | **REAL** | EIA-930 six-month files, PJM sub-region PEP (Pepco), `data/fetch_eia.py` |
-| 2025 peak (6,113 MW, Jun 24 5 pm EST) | **REAL** | Same file. Zone limit = peak − 350 MW (brief) |
-| Weather cases | **REAL shapes** | Each year rescaled to 2025 total energy, so cases differ by weather, not zone size |
-| Home flexibility by device × month × hour | **SIMULATED** | `data/make_home_flex.py` (assumptions below) |
-| Forecast error | **SIMULATED** | Daily bias + hourly AR(1) wiggle, sized to the chosen mean error |
-| Costs ($150 / $250 / $600), 200 MW, 4 years | Brief | |
-
-**Data issues** (flagged by `data_check`, never hidden): 26–49 null hours a year, filled by linear interpolation.
-Timestamps are converted to hour-ending EST, so there's no DST gap or duplicate, and Feb 29 is dropped.
-
-### Assumptions
-
-- **Home flexibility (simulated; at most ~66 MW, July 7 pm):**
-  - **HVAC** is the largest share. Summer AC (Jun–Sep) peaks in the late afternoon and evening, about 47 MW at most. Winter heat pumps peak on mornings (Dec–Feb), about 22 MW.
-  - **EV chargers**: evening and overnight charging, about 12 MW, roughly flat across seasons.
-  - **Water heaters**: morning and evening draw, about 10 MW, 20% higher in winter.
-  - No public hourly source exists for enrolled home flex. Rebound after a turn-down (homes catching up afterwards) is **not** modelled.
-- **Cost of waiting** = lost margin on the full 200 MW for the whole wait, at the $600/MWh pause cost.
-- **Backup** can carry the full 200 MW with no run-hour limit unless one is set. The app flags years above 100 h.
-- **Compute** can be paused in any amount. It's only used once backup runs out, because it costs more.
-- **Zone load** replays the 2022–25 weather with 0% growth by default (a slider changes this).
-- **Homes are called only when that is cheaper than the alternative.** If homes cost more than backup, they aren't used.
-
-## Evals (`evals.py`)
-
-```
-tool   (12) known answers: huge limit → 0 cuts; homes + left = cuts; homes dearer than backup → unused;
-            ≤ 4 home hours per cut day; backup cap respected; tighter limit → more cuts; growth → later years
-            worse; real 2025 peak = 6,113 MW; data flags present; bad inputs refused; Jun 24 2025 = 8 cut hours
-loop   (6)  scripted stand-in for Claude: tool → submit; grounded number passes; made-up number → needs_human;
-            bad input → tool error back to model; memory saved and reused; turn limit stops a stuck loop
-agent  (5)  live Claude (needs a key): cut hours match the tool; "when" uses breakdown; "$300 homes" passes
-            home_cost=300; Jun 24 cost matches day_detail; site-selection question → needs_human
-```
-
-The tool and loop evals pass (18/18). Run the whole set after every change.
-
-## What I would build next
-
-1. **Real home flexibility.** Replace the generated profile with device-level load from smart-meter disaggregation
-   of enrolled homes, plus measured turn-down from past events, by device, month and hour. This is the biggest
-   uncertainty in the homes answer.
-2. **Weather-driven home flex.** `extras/residential.py` already ties home load to real hourly temperature, so heat-wave
-   days get more AC flex. Wiring it into the engine is the next step.
-3. **Hourly prices.** PJM Pepco zone prices for the cut hours. That shows what grid power was worth in those hours, and lets the site
-   sell its flexibility rather than only pay for it.
-4. **Two-stage forecast.** Day-ahead to schedule homes and arrange backup, then hour-ahead to adjust. Also model HVAC rebound.
-5. **More weather.** Synthetic years from the temperature-load fit, for better P90/P99 tails than 4 real years give.
-6. **More ways to cover.** A battery, or shifting flexible jobs (e.g. training) to other hours rather than pausing them.
-7. **Production.** Run the engine beside the utility and meter data as a scheduled job, with one config per site.
-   Send traces to an observability tool, run evals on every change, and send low-confidence or `needs_human` answers to an analyst.
-
-## Files
-
-```
-tools.py          calculation engine + agent tools (all maths)
-agent.py          Claude tool-use loop: system prompt, tool schemas, guardrails, tracing
-memory.py         long-term memory (client-confirmed assumptions)
-app.py            Streamlit app
-evals.py          regression set
-mcp_server.py     the same tools over MCP
-data/             real load (parquet), simulated home flex (csv + generator), EIA fetch script
-extras/           experimental weather-driven residential model (not wired in yet);
-                  hourly temperature from Open-Meteo (ERA5 reanalysis), CC BY 4.0
-```
+1. **Real home flexibility.** Device-level load from smart-meter data for enrolled homes, plus measured turn-down from past
+   events, replaces the sample program. This is the input the answer leans on most for homes.
+2. **Utility inputs.** Read the limit, and any hourly limit profile, straight from an offer letter or interconnection study the developer uploads.
+3. **More sources behind `data.py`.** Hourly prices, more weather years, and the site's own load shape when it isn't flat.
+4. **More ways to cover the shortfall.** Batteries, and shifting flexible jobs to other hours rather than pausing them.
+5. **Production.** Site profiles in a database keyed by customer. The engine runs next to the data. Traces go to an observability tool,
+   evals run on every change, and `needs_human` answers go to an analyst.

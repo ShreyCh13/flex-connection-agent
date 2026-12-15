@@ -1,195 +1,216 @@
 """
 app.py - the product page. Run:  .venv/bin/streamlit run app.py
 
-Sidebar: inputs.  Top: the recommendation and five headline numbers (one per client question).
-Tabs: when cuts happen | a day up close | cover & cost | 4-year outlook | data & assumptions | ask the agent.
-Every number comes from tools.py; the agent tab calls agent.py with the same inputs.
+Left:  pick or create a site; simple inputs first, advanced behind an expander. Each input shows where its value
+       comes from (you / default / zone data); a change is saved to the site profile.
+Main:  the recommendation and five numbers, then the analyst chat (answers come with metric cards and charts),
+       and tabs for when cuts happen, what matters most, assumptions, and all sites.
 """
 import os
+import re
 
 import pandas as pd
-import plotly.graph_objects as go
 import streamlit as st
 
-import agent
-import memory
-import tools
+from flexconnect import agent, charts, data, inputs, sites, tools
 
-st.set_page_config(page_title="Flexible connection: 200 MW data center", layout="wide")
-COLORS = {"homes": "#2e9e6b", "backup": "#e0a030", "pause": "#d0453a", "zone": "#3b6fb6"}
+st.set_page_config(page_title="Flexible connection analyst", layout="wide")
+SOURCE_TAG = {"you": "set by you", "default": "default", "zone data": "default from zone data", "what-if": "what-if"}
+INTS = {"wait_years", "home_hours_per_day"}
 
-# ---- sidebar: inputs ----------------------------------------------------------------------------------
-D = tools.DEFAULTS
+
+def chart(spec):
+    title, fig = charts.render(spec)
+    if fig is None:
+        st.warning(title)
+    else:
+        st.caption(title)
+        st.plotly_chart(fig, use_container_width=True)
+
+
+def money(x):
+    return f"${x / 1e9:,.2f}B" if x >= 1e9 else f"${x / 1e6:,.1f}M"
+
+
+def save_input(sid, name, key):
+    v = st.session_state[key]
+    if name == "backup_hour_cap" and v == 0:
+        v = None                                           # 0 in the box = no cap
+    elif name in INTS:
+        v = int(v)
+    err = inputs.validate(name, v)
+    if err:
+        st.session_state["input_error"] = err
+    else:
+        sites.set_input(sid, name, v, "set in the app")
+
+
+def input_widget(sid, row):
+    name, key = row["input"], f"{sid}:{row['input']}"
+    tag = SOURCE_TAG[row["source"]] + (f": {row['note']}" if row.get("note") else "")
+    label = f"{row['label']} ({row['unit']})" if row["unit"] else row["label"]
+    if name == "homes_rule":
+        st.selectbox(label, list(inputs.BY_NAME[name].choices), index=list(inputs.BY_NAME[name].choices).index(row["value"]),
+                     key=key, help=row["why"], on_change=save_input, args=(sid, name, key))
+    elif name == "weather_years":
+        st.multiselect(label, list(data.YEARS), default=row["value"], key=key, help=row["why"], on_change=save_input, args=(sid, name, key))
+    else:
+        value = 0 if row["value"] is None else row["value"]
+        st.number_input(label, value=int(value) if name in INTS else float(value), key=key, help=row["why"],
+                        on_change=save_input, args=(sid, name, key))
+    st.caption(tag)
+
+
+# ---- sidebar: site + inputs -----------------------------------------------------------------------------
+all_sites = sites.list_sites()
+names = {s["site_id"]: f"{s['name']} ({s['developer']})" for s in all_sites}
 with st.sidebar:
-    st.header("Inputs")
-    wy = st.selectbox("Weather", ["All 4 years (expected year)", 2025, 2024, 2023, 2022])
-    inputs = {
-        "dc_mw": st.number_input("Data center size (MW)", 10.0, 2000.0, D["dc_mw"], 10.0),
-        "peak_offset_mw": st.slider("Zone limit = 2025 peak minus (MW)", 0, 800, int(D["peak_offset_mw"]), 25),
-        "home_cost": st.number_input("Homes ($/MWh)", 0.0, 5000.0, D["home_cost"], 10.0),
-        "backup_cost": st.number_input("Onsite backup ($/MWh)", 0.0, 5000.0, D["backup_cost"], 10.0),
-        "pause_cost": st.number_input("Pausing compute ($/MWh lost margin)", 0.0, 5000.0, D["pause_cost"], 10.0),
-        "backup_mw": st.number_input("Backup capacity (MW)", 0.0, 2000.0, D["backup_mw"], 10.0),
-        "wait_years": st.slider("Upgrade wait (years)", 1, 10, D["wait_years"]),
-        "growth_pct": st.slider("Zone load growth (%/yr)", -2.0, 5.0, D["growth_pct"], 0.5),
-        "home_scale": st.slider("Enrolled homes (x today)", 0.0, 3.0, D["home_scale"], 0.25),
-        "fcst_mape_pct": st.slider("Forecast error when calling homes (%)", 0.0, 5.0, D["fcst_mape_pct"], 0.5,
-                                   help="0 = perfect foresight. ~3% = a typical day-ahead miss."),
-        "homes_rule": st.radio("How home MW count", ["brief", "physical"], help=(
-            "brief: every home MW is one MW the DC does not cut. "
-            "physical: when the zone alone is over the limit, the DC is off anyway, so homes can't reduce its cut.")),
-    }
-    cap = st.number_input("Backup run-hour cap (0 = none)", 0, 8760, 0, 10)
-    inputs["backup_hour_cap"] = cap or None
-    if wy != "All 4 years (expected year)":
-        inputs["weather_years"] = [wy]
-    overrides = {k: v for k, v in inputs.items() if v != D[k]}            # only what differs from the defaults
-    saved = memory.as_overrides()
-    if saved:
-        st.caption(f"Saved client assumptions (used by the agent): {saved}")
+    st.header("Site")
+    if st.session_state.get("site") not in names:
+        st.session_state["site"] = next(iter(names), None)
+    sid = st.selectbox("Site", list(names), format_func=names.get, key="site")
+    with st.expander("New site"):
+        with st.form("new_site", clear_on_submit=True):
+            new_name = st.text_input("Site name")
+            developer = st.text_input("Developer")
+            cat = data.zone_catalog()
+            zone = st.selectbox("Grid zone", list(cat.zone), format_func=lambda z: f"{data.ZONE_NAMES.get(z, z)} [{z}]",
+                                index=list(cat.zone).index("PJM-DOM"))
+            mw = st.number_input("Data center size (MW)", 10.0, 5000.0, 200.0, 10.0)
+            if st.form_submit_button("Create site") and new_name:
+                new_id = re.sub(r"[^a-z0-9]+", "-", new_name.lower()).strip("-")[:40] or "site"
+                made = tools.create_site(new_id, new_name, developer or "unnamed", zone, mw)
+                if "error" in made:
+                    st.error(made["error"])
+                else:
+                    st.session_state["site"] = new_id
+                    st.rerun()
+    if sid:
+        info = tools.get_site(sid)
+        st.header("Inputs")
+        if st.session_state.get("input_error"):
+            st.error(st.session_state.pop("input_error"))
+        for row in [r for r in info["inputs"] if r["level"] == "simple"]:
+            input_widget(sid, row)
+        with st.expander("Advanced inputs"):
+            for row in [r for r in info["inputs"] if r["level"] == "advanced"]:
+                input_widget(sid, row)
+            st.caption(f"Home flex profile: {info['home_flex_source']}")
+            up = st.file_uploader("Upload home flex CSV (month, hour, hvac_mw, ev_mw, wh_mw)", type="csv")
+            if up is not None and st.button("Use this profile"):
+                try:
+                    sites.attach_home_flex(sid, up.getvalue())
+                    st.rerun()
+                except ValueError as e:
+                    st.error(str(e))
+        if st.button("Reset all inputs to defaults"):
+            for row in info["inputs"]:
+                sites.set_input(sid, row["input"], None)
+            for k in [k for k in st.session_state if k.startswith(f"{sid}:")]:
+                del st.session_state[k]
+            st.rerun()
 
-s = tools.scenario_summary(overrides)
-if "error" in s:
-    st.error(s["error"])
+if not sid:
+    st.info("Create a site in the sidebar to start.")
     st.stop()
-c, h, left, cov, fw = s["cuts"], s["homes"], s["left_for_dc"], s["cheapest_cover"], s["flex_vs_wait"]
-M = lambda x: f"${x / 1e6:,.1f}M" if x < 1e9 else f"${x / 1e9:,.2f}B"
 
-# ---- header: the answer --------------------------------------------------------------------------------
-st.title("Flexible grid connection: 200 MW data center, PJM Pepco zone")
-st.caption(f"Zone limit {s['zone']['limit_mw']:,.0f} MW, so the site must cut when zone load is above "
-           f"{s['zone']['dc_cuts_when_zone_above_mw']:,.0f} MW. Zone load is REAL (EIA-930, 2022-25); home flexibility is SIMULATED.")
-banner = (f"**Recommendation: {fw['verdict']}.** Expected cost {M(fw['flex_cost_per_yr'])}/yr "
-          f"(bad year {M(fw['flex_cost_p90_per_yr'])}), {M(fw['flex_cost_total'])} over {fw['wait_years']} years, "
-          f"versus {M(fw['wait_cost_total'])} of lost margin from waiting.")
-(st.success if fw["verdict"].startswith("take") else st.warning)(banner)
-
+# ---- headline -----------------------------------------------------------------------------------------------
+a = tools.analyze(sid)
+if "error" in a:
+    st.error(a["error"])
+    st.stop()
+fw, c, h, left, cov = a["flex_vs_wait"], a["cuts"], a["homes"], a["left_for_site"], a["cheapest_cover"]
+site = info["site"]
+st.title(site["name"])
+st.caption(f"{site['developer']} · {a['zone_name']} [{a['zone']}] · limit {a['limit_mw']:,.0f} MW, so the site cuts when zone load is above "
+           f"{a['site_cuts_when_zone_above_mw']:,.0f} MW · zone load is real (EIA-930); home flex: {info['home_flex_source']}")
+(st.success if fw["verdict"].startswith("take") else st.warning)(
+    f"**Recommendation: {fw['verdict']}.** Expected cost {money(fw['flex_cost_per_yr'])} a year (bad year {money(fw['flex_cost_p90_per_yr'])}), "
+    f"{money(fw['flex_cost_total'])} over {fw['wait_years']} years, against {money(fw['wait_cost_total'])} of margin lost by waiting.")
 k = st.columns(5)
-k[0].metric("1. Cuts per year", f"{c['hours_per_yr']} h")
+k[0].metric("Cuts per year", f"{c['hours_per_yr']} h")
 k[0].caption(f"{c['mwh_per_yr']:,} MWh over {c['days_per_yr']} days")
-k[1].metric("2. Homes cover", f"{h['mwh_per_yr']:,} MWh")
-k[1].caption(f"{h['share_of_cuts_pct']}% of cuts, {h['hours_per_yr']} h")
-k[2].metric("3. Left for the DC", f"{left['mwh_per_yr']:,} MWh")
+k[1].metric("Homes cover", f"{h['share_of_cuts_pct']}%")
+k[1].caption(f"{h['mwh_per_yr']:,} MWh, {h['hours_per_yr']} h")
+k[2].metric("Left for the site", f"{left['mwh_per_yr']:,} MWh")
 k[2].caption(f"{left['hours_per_yr']} h, up to {left['max_mw']} MW")
-k[3].metric("4. Cheapest cover", M(cov["cost_per_yr"]) + "/yr")
-k[3].caption(cov["method"])
-k[4].metric(f"5. Flex vs waiting ({fw['wait_years']} yrs)", M(fw["flex_cost_total"]))
-k[4].caption(f"vs {M(fw['wait_cost_total'])}")
-for f in s["flags"]:
+k[3].metric("Cheapest cover", money(cov["cost_per_yr"]) + "/yr")
+k[3].caption(cov["option"])
+k[4].metric(f"Flex vs waiting ({fw['wait_years']} yrs)", money(fw["flex_cost_total"]))
+k[4].caption(f"vs {money(fw['wait_cost_total'])}")
+for f in a["flags"] + ([f"Still defaults: {', '.join(a['defaults_in_use'])}. Confirm them in the sidebar."] if a["defaults_in_use"] else []):
     st.info(f)
 
+tabs = st.tabs(["Ask the analyst", "When cuts happen", "What matters most", "Assumptions", "All sites"])
 
-def stacked_bars(rows, x_title):
-    df = pd.DataFrame(rows)
-    fig = go.Figure([go.Bar(name="Homes cover", x=df.period, y=df.homes_mwh, marker_color=COLORS["homes"]),
-                     go.Bar(name="DC: backup", x=df.period, y=df.backup_mwh, marker_color=COLORS["backup"]),
-                     go.Bar(name="DC: pause", x=df.period, y=df.pause_mwh, marker_color=COLORS["pause"])])
-    fig.update_layout(barmode="stack", height=330, margin=dict(t=10, b=10), xaxis_title=x_title,
-                      yaxis_title="MWh per year", legend=dict(orientation="h", y=1.1, traceorder="normal"))
-    return fig
-
-
-tabs = st.tabs(["When cuts happen", "A day up close", "Cover & cost", "4-year outlook", "Data & assumptions", "Ask the agent"])
-
-# ---- tab 1: when ------------------------------------------------------------------------------------------
+# ---- tab 1: the agent ------------------------------------------------------------------------------------------
 with tabs[0]:
-    a, b = st.columns(2)
-    a.subheader("By month")
-    a.plotly_chart(stacked_bars(tools.breakdown(overrides, "month")["rows"], "Month"), use_container_width=True)
-    b.subheader("By hour of day (EST, hour ending)")
-    b.plotly_chart(stacked_bars(tools.breakdown(overrides, "hour")["rows"], "Hour ending"), use_container_width=True)
-    st.subheader("Worst days")
-    st.dataframe(pd.DataFrame(c["worst_days"]), hide_index=True)
-
-# ---- tab 2: one day -----------------------------------------------------------------------------------------
-with tabs[1]:
-    year = wy if isinstance(wy, int) else 2025
-    days = tools.cut_days(year, overrides)
-    if not days:
-        st.write("No cut days with these inputs.")
-    else:
-        pick = st.selectbox("Day (worst first)", [f"{d['date']}  ({d['hours']} h, {d['mwh']:,} MWh)" for d in days])
-        dd = tools.day_detail(pick.split()[0], overrides)
-        df = pd.DataFrame(dd["hours"])
-        fig = go.Figure()
-        for name, col, color in [("Homes", "homes_mw", COLORS["homes"]), ("DC backup", "backup_mw", COLORS["backup"]),
-                                 ("DC pause", "pause_mw", COLORS["pause"])]:
-            fig.add_bar(name=name, x=df.hour_ending_est, y=df[col], marker_color=color, yaxis="y2")
-        fig.add_scatter(name="Zone load", x=df.hour_ending_est, y=df.zone_mw, line=dict(color=COLORS["zone"], width=3))
-        if inputs["fcst_mape_pct"] > 0:
-            fig.add_scatter(name="Forecast", x=df.hour_ending_est, y=df.forecast_mw, line=dict(color=COLORS["zone"], dash="dot"))
-        fig.add_hline(y=df.limit_minus_dc_mw[0], line_dash="dash", annotation_text="DC must cut above this")
-        fig.update_layout(barmode="stack", height=420, margin=dict(t=10), xaxis_title="Hour ending (EST)",
-                          yaxis=dict(title="Zone load (MW)"), legend=dict(orientation="h", y=1.1, traceorder="normal"),
-                          yaxis2=dict(title="MW cut or turned down", overlaying="y", side="right", range=[0, 1000]))
-        st.plotly_chart(fig, use_container_width=True)
-        st.write(f"Cost of this day: **${dd['day_cost']:,}** across {dd['cut_hours']} cut hours.")
-
-# ---- tab 3: cover & cost --------------------------------------------------------------------------------------
-with tabs[2]:
-    opts = tools.cover_options(overrides)
-    st.subheader("Ways to cover what is left (per year)")
-    st.dataframe(pd.DataFrame(opts["options"]).T.rename_axis("option"), use_container_width=True)
-    st.write(f"Cheapest: **{opts['cheapest']}**.")
-    st.subheader("Flexible connection vs waiting")
-    st.dataframe(pd.DataFrame([
-        {"": "Flexible connection, expected", "per year": M(fw["flex_cost_per_yr"]), "whole wait": M(fw["flex_cost_total"])},
-        {"": "Flexible connection, bad (P90) year", "per year": M(fw["flex_cost_p90_per_yr"]),
-         "whole wait": M(fw["flex_cost_p90_per_yr"] * fw["wait_years"])},
-        {"": "Wait: lost margin on the full load", "per year": M(fw["wait_cost_total"] / fw["wait_years"]), "whole wait": M(fw["wait_cost_total"])},
-    ]), hide_index=True)
-    st.caption(f"Flex cost works out to ${fw['flex_cost_per_mwh_of_dc_load']}/MWh of data center load.")
-
-# ---- tab 4: planning view ---------------------------------------------------------------------------------------
-with tabs[3]:
-    yo = pd.DataFrame(tools.yearly_outlook(overrides)["years"])
-    fig = go.Figure([go.Bar(name="Cut hours (P50)", x=yo.wait_year, y=yo.cut_hours_p50, marker_color=COLORS["zone"]),
-                     go.Scatter(name="Cut hours (P90)", x=yo.wait_year, y=yo.cut_hours_p90, line=dict(color=COLORS["pause"]))])
-    fig.add_hline(y=100, line_dash="dot", annotation_text="typical 100 h diesel permit")
-    fig.update_layout(height=320, margin=dict(t=10), xaxis_title="Wait year", yaxis_title="Hours per year")
-    st.plotly_chart(fig, use_container_width=True)
-    st.dataframe(yo, hide_index=True, use_container_width=True)
-    st.caption("Use the load-growth slider to see how cuts grow while the upgrade is built.")
-
-# ---- tab 5: data ---------------------------------------------------------------------------------------------------
-with tabs[4]:
-    st.subheader("What is real and what is simulated")
-    st.table(pd.DataFrame([
-        ["Hourly zone load 2022-25", "REAL", "EIA-930, PJM sub-region PEP (Pepco)"],
-        ["2025 peak 6,113 MW, zone limit", "REAL / from brief", "limit = peak - 350 MW"],
-        ["Weather cases", "REAL shape", "each year scaled to 2025 total energy"],
-        ["Home flexibility by device x month x hour", "SIMULATED", "data/make_home_flex.py (assumptions in header)"],
-        ["Forecast error", "SIMULATED", "daily bias + hourly wiggle, sized to the % slider"],
-        ["Costs $150 / $250 / $600", "From the brief", ""],
-    ], columns=["Data", "Status", "Source / note"]))
-    dc = tools.data_check()
-    st.write("Data checks:", dc["data_issue"])
-    st.subheader("Enrolled home flexibility (simulated), MW by month and hour")
-    f = pd.read_csv(tools.FLEX_FILE).pivot(index="hour", columns="month", values="total_mw") * inputs["home_scale"]
-    st.plotly_chart(go.Figure(go.Heatmap(z=f.values, x=[pd.Timestamp(2025, m, 1).strftime("%b") for m in f.columns], y=f.index,
-                                         colorscale="Greens", colorbar_title="MW")).update_layout(
-        height=380, margin=dict(t=10), yaxis_title="Hour ending (EST)"), use_container_width=True)
-
-# ---- tab 6: the agent --------------------------------------------------------------------------------------------
-with tabs[5]:
-    st.caption("Ask in plain English. The agent uses the same tools and the inputs set in the sidebar.")
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        st.info("Set ANTHROPIC_API_KEY (shell or .env file) to use the agent. Everything else on this page works without it.")
-    st.session_state.setdefault("chat", [])
-    for turn in st.session_state.chat:
+    has_key = bool(os.environ.get("ANTHROPIC_API_KEY"))
+    if not has_key:
+        st.info("Set ANTHROPIC_API_KEY (shell or .env) to talk to the analyst. The rest of the page works without it.")
+    chats = st.session_state.setdefault("chats", {})
+    log = chats.setdefault(sid, [])
+    for turn in log:
         with st.chat_message(turn["role"]):
             st.markdown(turn["content"])
-    q = st.chat_input("e.g. How many hours are we cut, and what does it cost to cover them?")
-    if q and os.environ.get("ANTHROPIC_API_KEY"):
-        with st.chat_message("user"):
-            st.markdown(q)
-        with st.chat_message("assistant"), st.spinner("Running tools..."):
-            r = agent.run(q, history=st.session_state.chat[-6:], base_overrides=overrides)
-            st.markdown(r["answer"])
-            if r.get("key_numbers"):
-                st.dataframe(pd.DataFrame(r["key_numbers"]), hide_index=True)
-            if r.get("needs_human"):
-                st.warning("Flagged for a human: " + ("numbers not found in tool results" if r.get("ungrounded_numbers") else "out of scope or uncertain"))
-            with st.expander("How the agent got this (tool calls)"):
-                st.json(r["steps"])
-        st.session_state.chat += [{"role": "user", "content": q}, {"role": "assistant", "content": r["answer"]}]
+            r = turn.get("result")
+            if r:
+                if r["metrics"]:
+                    cols = st.columns(len(r["metrics"]))
+                    for col, m in zip(cols, r["metrics"]):
+                        col.metric(m["label"], f"{m['value']:,} {m['unit']}")
+                for spec in r["charts"][:2]:
+                    chart(spec)
+                if r.get("needs_human"):
+                    st.warning("Flagged for a person: " + ("a number was not found in any tool result" if r.get("ungrounded_numbers") else "outside what the tools cover, or uncertain"))
+                if r.get("follow_up"):
+                    st.caption(f"Next you could ask: {r['follow_up']}")
+                with st.expander("How the analyst got this"):
+                    st.json(r["steps"])
+    starters = ["How often would we be cut, and what does it cost compared with waiting?",
+                "Which of our assumptions matters most?", "What if the utility's limit is 100 MW lower?"]
+    picked = None
+    if not log and has_key:
+        cols = st.columns(3)
+        for col, q in zip(cols, starters):
+            if col.button(q):
+                picked = q
+    q = st.chat_input("Ask about this site, or describe a new one") or picked
+    if q and has_key:
+        with st.spinner("Working through it..."):
+            history = [{"role": t["role"], "content": t["content"]} for t in log[-6:]]
+            r = agent.run(q, site_id=sid, history=history)
+        log += [{"role": "user", "content": q}, {"role": "assistant", "content": r["answer"], "result": r}]
+        st.rerun()
+
+# ---- tab 2: when ---------------------------------------------------------------------------------------------
+with tabs[1]:
+    l, r = st.columns(2)
+    with l:
+        chart({"type": "cuts_by_month", "site_id": sid})
+    with r:
+        chart({"type": "cuts_by_hour", "site_id": sid})
+    days = tools.cut_days(sid, 2025, top=30)
+    if days.get("days"):
+        pick = st.selectbox("A day up close (2025 weather, worst first)", [f"{d['date']}  ({d['hours']} h, {d['mwh']:,} MWh)" for d in days["days"]])
+        chart({"type": "day", "site_id": sid, "date": pick.split()[0]})
+
+# ---- tab 3: what matters --------------------------------------------------------------------------------------
+with tabs[2]:
+    s = tools.sensitivity(sid)
+    st.write(f"**Confirm first: {s['most_important']}.** " + ("The recommendation holds under every test below." if s["verdict_robust"]
+                                                              else "Some tests change the recommendation; see the table."))
+    chart({"type": "sensitivity", "site_id": sid})
+    st.dataframe(pd.DataFrame(s["ranked"]).astype({"low": str, "high": str})[["label", "source", "low", "high", "flex_cost_total_low", "flex_cost_total_high", "verdict_changes"]],
+                 hide_index=True, use_container_width=True)
+    chart({"type": "outlook", "site_id": sid})
+
+# ---- tab 4: assumptions -------------------------------------------------------------------------------------------
+with tabs[3]:
+    st.dataframe(pd.DataFrame(info["inputs"]).astype({"value": str})[["label", "value", "unit", "source", "level", "why"]], hide_index=True, use_container_width=True)
+    st.write("Data checks on the zone's real load:", a["data_issues"] or "none")
+
+# ---- tab 5: all sites ----------------------------------------------------------------------------------------------
+with tabs[4]:
+    chart({"type": "compare"})
+    st.dataframe(pd.DataFrame(tools.compare_sites()["sites"]), hide_index=True, use_container_width=True)

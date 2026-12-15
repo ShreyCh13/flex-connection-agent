@@ -1,6 +1,8 @@
 .venv/
 __pycache__/
 .env
-memory.json
 traces/
 data/raw_eia/
+# site profiles created while using the app stay local; the examples ship
+sites/*
+!sites/example-*.json
