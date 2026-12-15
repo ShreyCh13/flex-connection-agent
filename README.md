@@ -1,7 +1,8 @@
 # Flexible connection analyst
 
 **New here? Start with the plain-English [walkthrough](docs/WALKTHROUGH.md):** how it works, what every file does,
-and a demo script.
+and a demo script. For the whole system in six charts, with the agent's prompts quoted from the code, see the
+[system map](docs/SYSTEM_MAP.md).
 
 A tool for a data center developer weighing a **flexible grid connection**. The site connects now instead of waiting
 about four years for a network upgrade. In any hour where zone load plus the site would exceed the zone's limit, the
@@ -311,7 +312,8 @@ home_program_server.py  a stand-in home program provider, over MCP
 .mcp.json, CLAUDE.md    MCP servers and rules for any agent working in this repo
 evals.py                the tests
 data/                   zone load, temperature, prices, homes' share, PJM's peak figures, learned tests, last test runs
-scripts/                fetch_eia.py · fetch_weather.py · fetch_prices.py
+scripts/                fetch_eia.py · fetch_weather.py · fetch_prices.py · build_system_map.py
+docs/                   WALKTHROUGH.md (plain English) · SYSTEM_MAP.md and its charts (built by build_system_map.py)
 ```
 
 ## What comes next

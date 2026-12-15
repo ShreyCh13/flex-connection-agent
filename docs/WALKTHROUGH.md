@@ -4,7 +4,7 @@ This guide explains the whole project without assuming any coding background: wh
 each file is for, and how to demo it. Read it top to bottom once; after that, the section headings work as a script.
 
 **Links:** [live app](https://shreych13-flex-connection-agent-app-sf1pep.streamlit.app/) ·
-[code](https://github.com/ShreyCh13/flex-connection-agent)
+[code](https://github.com/ShreyCh13/flex-connection-agent) · [system map: the whole thing in six charts](SYSTEM_MAP.md)
 
 ---
 
@@ -355,6 +355,7 @@ be called 4 hours a day.
 | `.claude/skills/`, `CLAUDE.md`, `.mcp.json` | The written-down routines, the rules for any agent, the registered connections |
 | `flexconnect/homes.py`, `engine.py`, `data.py` | Homes and weather, the hourly rules, the area's power use |
 | `scripts/`, `data/` | One-off downloads of the real data, and the saved files |
+| `scripts/build_system_map.py`, `docs/SYSTEM_MAP.md` | The system map: six charts and the agent's prompts, rebuilt from the code |
 | `evals.py` | The tests |
 | `mcp_server.py` | Lets other AI systems use the analysis tools |
 

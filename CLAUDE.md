@@ -8,7 +8,8 @@
 - **Propose, never apply.** Input changes are proposals for the developer to accept. Never set an uploaded file.
 - **Say what the data is.** Real, modeled or simulated; filled gaps; four weather years is a small sample.
 - **After any change:** `EVALS=offline .venv/bin/python evals.py` must pass. Update README.md and docs/WALKTHROUGH.md
-  for any tool, input, page or data change.
+  for any tool, input, page or data change, and rebuild the system map (`.venv/bin/python scripts/build_system_map.py`)
+  when a prompt, tool, page, check or count changes.
 - The MCP servers in `.mcp.json` expose the same tools (`flexconnect`) and the home-program stand-in (`home-program`).
 - Routines live in `.claude/skills/`: `/site-brief`, `/check-data`, `/add-zone`, `/refresh-data`, `/data-intake`,
   `/triage-feedback`.
