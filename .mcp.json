@@ -1,4 +1,0 @@
-{"mcpServers": {
-  "flexconnect": {"command": ".venv/bin/python", "args": ["mcp_server.py"]},
-  "home-program": {"command": ".venv/bin/python", "args": ["home_program_server.py"]}
-}}

@@ -1,8 +1,0 @@
-{"pjm_summer_2025_peaks": {
-   "what": "PEPCO zone load (MW) at PJM's five coincident peak hours of summer 2025; hour ending, Eastern prevailing time",
-   "source": "PJM, Summer 2025 Coincident Peaks, By Zone (revised 2025-11-14)",
-   "url": "https://www.pjm.com/-/media/DotCom/planning/res-adeq/load-forecast/summer-2025-peaks-and-5cps.pdf",
-   "hours": [{"date": "2025-06-23", "hour_ending_ept": 18, "pepco_mw": 5989.0}, {"date": "2025-06-24", "hour_ending_ept": 18, "pepco_mw": 6025.9},
-             {"date": "2025-07-29", "hour_ending_ept": 18, "pepco_mw": 5648.8}, {"date": "2025-06-25", "hour_ending_ept": 15, "pepco_mw": 5752.5},
-             {"date": "2025-07-28", "hour_ending_ept": 18, "pepco_mw": 5589.1}],
-   "zone_is": "PEP 5,024.7 MW + SMECO 805.3 MW = PEPCO 5,830 MW (weather-normalised coincident peak, same document)"}}

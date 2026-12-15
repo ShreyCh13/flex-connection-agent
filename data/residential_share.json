@@ -1,7 +1,3 @@
-{"zone": "PJM-PEP",
- "utilities": [
-   {"name": "Potomac Electric Power Co (Pepco), DC + MD", "residential_mwh": 7942990, "total_mwh": 23535226, "residential_customers": 872387},
-   {"name": "Southern Maryland Electric Cooperative (SMECO)", "residential_mwh": 2204121, "total_mwh": 3441254, "residential_customers": 160882}],
- "year": 2024, "residential_mwh": 10147111, "total_mwh": 26976480, "residential_customers": 1033269, "share": 0.3761,
- "why_two": "PJM's PEPCO zone is Pepco plus SMECO (PJM lists the zone's peak as PEP + SMECO). Pepco alone gave 33.75% and left the zone's load 21% above sales.",
+{"utility": "Potomac Electric Power Co (Pepco), DC + MD, all service types", "year": 2024,
+ "residential_mwh": 7942990, "total_mwh": 23535226, "share": 0.3375,
  "source": "REAL - EIA-861 2024, Sales_Ult_Cust_2024.xlsx (https://www.eia.gov/electricity/data/eia861/)"}

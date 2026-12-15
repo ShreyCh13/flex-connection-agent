@@ -1,71 +1,78 @@
 """
-data.py - data adapters. The rest of the product asks for data only through these functions,
-so a new source (a utility's own hourly data, a developer's upload, a live feed) plugs in here.
+data.py - the real inputs, lined up hour by hour. Fetched once by scripts/ into data/; nothing here goes online.
 
-  Zone load       REAL: EIA-930 hourly demand for 83 US grid zones, 2022-2025 (scripts/fetch_eia.py)
-Temperature, prices and the homes' share are read in table.py and homes.py (scripts/fetch_weather.py, fetch_prices.py).
+  zone load    REAL  EIA-930 hourly demand, Pepco zone (DC / Maryland), 2022-2025
+  temperature  REAL  NOAA hourly, Reagan National airport; ERA5 reanalysis (modeled) where NOAA has no reading
+  prices       REAL  EIA daily: PJM West on-peak power, Henry Hub gas. Context only
+  homes' share REAL  EIA-861 2024: Pepco residential sales / total sales
 
-Time convention: hour-ending EST (UTC-5), so every day has 24 hours. Feb 29 is dropped.
+Time: hour-ending EST; hour 1 = 00:00-01:00. Feb 29 is dropped, so every year has 365 x 24 hours.
 """
-from functools import lru_cache
+import json
+from functools import cache
 from pathlib import Path
 
 import duckdb
 import numpy as np
 import pandas as pd
 
-
-def _query(sql):
-    """Each read gets its own DuckDB connection: the shared default one refuses concurrent use (many app visitors)."""
-    con = duckdb.connect()
-    try:
-        return con.sql(sql).df()
-    finally:
-        con.close()
-
 ROOT = Path(__file__).resolve().parent.parent
-ZONE_FILE = ROOT / "data" / "zones_load_2022_2025.parquet"
+DATA = ROOT / "data"
+ZONE, ZONE_NAME = "PJM-PEP", "Pepco (DC / Maryland)"
 YEARS = (2022, 2023, 2024, 2025)
-BASE_YEAR = 2025
-
-# Friendly names for zones developers ask about most; every other zone is listed by its EIA code.
-ZONE_NAMES = {
-    "PJM-DOM": "Dominion (Virginia, incl. Northern Virginia data center cluster)", "PJM-PEP": "Pepco (DC / Maryland)",
-    "PJM-BC": "BGE (Baltimore)", "PJM-AEP": "AEP (Ohio, Indiana, West Virginia, Virginia)", "PJM-CE": "ComEd (Chicago)",
-    "PJM-PE": "PECO (Philadelphia)", "PJM-PS": "PSEG (New Jersey)", "PJM-PL": "PPL (Pennsylvania)",
-    "PJM-ATSI": "ATSI / FirstEnergy (Ohio)", "PJM-AP": "Allegheny Power", "PJM-DPL": "Delmarva", "PJM-JC": "JCP&L (New Jersey)",
-    "PJM-DEOK": "Duke Energy Ohio / Kentucky", "PJM-DUQ": "Duquesne (Pittsburgh)", "PJM-DAY": "Dayton", "PJM-AE": "Atlantic City Electric",
-    "PJM-ME": "Met-Ed (Pennsylvania)", "PJM-PN": "Penelec (Pennsylvania)", "PJM-EKPC": "East Kentucky Power", "PJM-RECO": "Rockland Electric",
-    "ERCO-NCEN": "ERCOT North Central (Dallas-Fort Worth)", "ERCO-COAS": "ERCOT Coast (Houston)",
-    "ERCO-SCEN": "ERCOT South Central (Austin, San Antonio)", "ERCO-FWES": "ERCOT Far West (Permian Basin)",
-    "ERCO-WEST": "ERCOT West (Abilene)", "ERCO-NRTH": "ERCOT North", "ERCO-EAST": "ERCOT East", "ERCO-SOUT": "ERCOT Southern",
-    "CISO-PGAE": "PG&E (Northern California)", "CISO-SCE": "Southern California Edison", "CISO-SDGE": "SDG&E (San Diego)",
-    "NYIS-ZONJ": "NYISO Zone J (New York City)", "NYIS-ZONK": "NYISO Zone K (Long Island)", "NYIS-ZONA": "NYISO Zone A (West)",
-}
+RES_SHARE = json.loads((DATA / "residential_share.json").read_text())
 
 
-@lru_cache(maxsize=16)
-def _zone_hours(zone):
-    df = _query(f"select utc, mw from '{ZONE_FILE}' where zone = '{zone.replace(chr(39), '')}' order by utc")
-    df["est"] = df.utc - pd.Timedelta(hours=5)
-    return df
-
-
-def _year_matrix(df, year):
-    """One year as a 365 x 24 array, missing hours interpolated (and reported by zone_quality)."""
+def hour_index(year):
+    """The 8,760 hour-ending timestamps of a year, Feb 29 dropped."""
     idx = pd.date_range(f"{year}-01-01 01:00", f"{year + 1}-01-01 00:00", freq="h")
-    s = df.drop_duplicates("est").set_index("est").mw.reindex(idx).interpolate(limit_direction="both")
-    s = s[(s.index - pd.Timedelta(hours=1)).strftime("%m-%d") != "02-29"]
-    return s.values.reshape(365, 24)
+    return idx[(idx - pd.Timedelta(hours=1)).strftime("%m-%d") != "02-29"]
 
 
-@lru_cache(maxsize=64)
-def weather_case(zone, year):
-    """A real year's hourly shape, scaled to the base year's total energy: cases differ by weather, not zone size."""
-    df = _zone_hours(zone)
-    m, base = _year_matrix(df, year), _year_matrix(df, BASE_YEAR)
-    return m * base.sum() / m.sum()
+@cache
+def base():
+    """One row per hour of every weather year: real load (as reported, and rescaled to 2025's total energy so the years
+    differ by weather, not by zone size), temperature, daily prices, and flags for every filled gap."""
+    load = duckdb.sql(f"select utc, mw from '{DATA / 'zones_load_2022_2025.parquet'}' where zone = '{ZONE}'").df()
+    load = load.assign(est=load.utc - pd.Timedelta(hours=5)).drop_duplicates("est").set_index("est").mw
+    wx = pd.read_parquet(DATA / "weather_hourly.parquet").query("zone == @ZONE")
+    wx = wx.set_index(wx.utc - pd.Timedelta(hours=5))
+    px = pd.read_parquet(DATA / "prices_daily.parquet").assign(date=lambda d: pd.to_datetime(d.date)).set_index("date")
+    frames = []
+    for y in YEARS:
+        idx = hour_index(y)
+        start = idx - pd.Timedelta(hours=1)
+        actual, noaa = load.reindex(idx), wx.temp_c.reindex(idx)
+        days = start.normalize()
+        day_px = px.reindex(pd.date_range(f"{y - 1}-12-20", f"{y}-12-31")).ffill().bfill().reindex(days)
+        frames.append(pd.DataFrame({
+            "weather_year": y, "date": start.date, "month": start.month, "hour": start.hour + 1, "weekday": start.weekday,
+            "zone_mw_actual": actual.interpolate(limit_direction="both").values, "load_filled": actual.isna().values,
+            "temp_f": (noaa.fillna(wx.temp_c_reanalysis.reindex(idx)) * 9 / 5 + 32).round(1).values,
+            "temp_source": np.where(noaa.notna(), "NOAA", "ERA5"),
+            "power_usd_mwh": day_px.power_usd_mwh.values, "gas_usd_mmbtu": day_px.gas_usd_mmbtu.values,
+            "price_filled": ~px.power_usd_mwh.dropna().reindex(days).notna().values}))
+    b = pd.concat(frames, ignore_index=True)
+    energy = b.groupby("weather_year").zone_mw_actual.transform("sum")
+    b["zone_mw_2025"] = b.zone_mw_actual * energy[b.weather_year == 2025].iloc[0] / energy
+    return b
 
 
-def zone_peak(zone):
-    return float(_year_matrix(_zone_hours(zone), BASE_YEAR).max())
+@cache
+def zone_peak():
+    b = base()
+    return float(b[b.weather_year == 2025].zone_mw_2025.max())
+
+
+@cache
+def gas_2025_avg():
+    px = pd.read_parquet(DATA / "prices_daily.parquet")
+    return round(float(px[pd.to_datetime(px.date).dt.year == 2025].gas_usd_mmbtu.mean()), 2)
+
+
+def gaps():
+    """Per weather year: hours of load interpolated, hours of temperature from reanalysis, price days carried."""
+    g = base().groupby("weather_year").agg(load_hours_interpolated=("load_filled", "sum"),
+                                           temp_hours_from_reanalysis=("temp_source", lambda s: (s == "ERA5").sum()),
+                                           price_days_carried=("price_filled", lambda s: s.sum() // 24))
+    return {int(y): {k: int(v) for k, v in r.items()} for y, r in g.iterrows()}
