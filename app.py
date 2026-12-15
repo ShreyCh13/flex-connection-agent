@@ -1,14 +1,14 @@
 """
 app.py - one screen. Run:  .venv/bin/streamlit run app.py
 
-Left (about two thirds)  the analyst: ask anything; it answers from the hourly table, runs what-ifs, changes the
-                         assumptions when you say a number is different, and pins charts to the right.
+Left (about two thirds)  the analyst: ask anything; it answers from the hourly table, runs what-ifs, proposes new
+                         assumptions when you say a number is different (you accept or reject them in the panel), and
+                         pins charts to the right. Every step reads as one plain sentence, with the SQL underneath.
 Right                    the defaults: the case's question for every weather year, one week of load against the
                          limit, what the analyst pinned, and the assumptions (editable).
 No verdicts anywhere: numbers per weather year and as ranges; the developer decides.
 """
 import importlib
-import json
 import os
 import sys
 import time
@@ -48,6 +48,7 @@ ss.setdefault("chat", [])          # [{"role", "content", "steps"}]
 ss.setdefault("current", {})       # assumptions changed from the case's values
 ss.setdefault("pins", [])          # charts the analyst pinned
 ss.setdefault("asked", 0)
+ss.setdefault("proposal", None)    # the analyst's last proposed change, waiting for Accept or Reject
 
 # Assumptions shown in the panel: (name, label, step, shown without "Show all")
 GROUPS = {
@@ -66,6 +67,39 @@ GROUPS = {
     "Money": [("margin_usd_mwh", "Margin ($/MWh run)", 10, True), ("discount_rate_pct", "Discount rate (%)", 0.5, True),
               ("capex_usd_per_mw", "Capex ($/MW, optional)", 500_000, False), ("life_years", "Project life (years)", 1, False)],
 }
+LABELS = {name: label for items in GROUPS.values() for name, label, *_ in items} | {
+    "temp_shift_months": "Months the temperature shift applies to", "headroom_mw": "Headroom below the 2025 peak (MW)"}
+
+
+def fmt(v):
+    if v is None:
+        return "the case's value"
+    if isinstance(v, (list, tuple)):
+        return ", ".join(str(x) for x in v)
+    return f"{v:,.6g}" if isinstance(v, (int, float)) else str(v)
+
+
+def change_line(name, was, now):
+    return f"{LABELS.get(name, name)}: {fmt(was)} → {fmt(now)}"
+
+
+def step_line(s):
+    """One plain sentence per step of the analyst's work."""
+    inp, tool = s.get("input") or {}, s["tool"]
+    changes = "; ".join(change_line(k, v["was"], v["now"]) for k, v in (s.get("changed") or {}).items())
+    line = {"query": f"Looked up: {s.get('purpose') or inp.get('purpose') or 'a lookup in the data'}",
+            "show": f"Pinned a chart: {inp.get('title', '')}",
+            "rerun": f"What if: {changes or 'no change'}",
+            "set_assumptions": f"Proposed: {changes or 'no change'}",
+            "one_minute_answer": "Answered the main question for each weather year",
+            "value": "Priced it: costs and NPV",
+            "describe": "Checked what the data holds",
+            "web_search": f"Searched the web: {inp.get('query', '')}",
+            "check": "Checked the numbers and sent the answer back once to fix "
+                     f"{', '.join(fmt(v) for v in inp.get('not_in_any_tool_result', []))}"}.get(tool, tool)
+    return line + (f" · error: {s['error'][:200]}" if s.get("error") else "")
+
+
 STARTERS = ["If we take the flexible connection, how often would we have to cut, how much can homes cover, what's left "
             "for us, and what does it cost compared with waiting four years?",
             "Why are some weather years so much worse than others?",
@@ -112,12 +146,43 @@ st.caption("Ask anything about connecting now on a flexible connection instead o
            "Real: zone load (EIA-930), temperature (NOAA), daily prices and the homes' share (EIA) · "
            "Modeled: home load by device · Simulated: what homes can turn down · Every weather year 2022–2025 is a case.")
 if ss.current:
-    st.caption("Assumptions changed from the case: " + ", ".join(f"{k} = {v:g}" for k, v in ss.current.items()))
+    st.caption("Assumptions changed from the case: " + "; ".join(f"{LABELS.get(k, k)} = {fmt(v)}" for k, v in ss.current.items()))
 
 left, right = st.columns([2, 1], gap="large")
 
 # ---- right: the defaults --------------------------------------------------------------------------------------------------
 with right:
+    if ss.proposal:                                    # the agent proposes, the developer commits
+        pr = ss.proposal
+        with st.container(border=True):
+            st.markdown("**Proposed by the analyst** · nothing changes until you accept")
+            for k, v in pr["changed"].items():
+                st.markdown(f"- {change_line(k, v['was'], v['now'])}")
+            imp = pr["impact"]
+            st.table(pd.DataFrame({
+                "Cut hours, now": [imp[y]["cut_hours"]["was"] for y in imp],
+                "Cut hours, proposed": [imp[y]["cut_hours"]["now"] for y in imp],
+                "Cost / yr, now": [money(imp[y]["cost_per_year_usd"]["was"]) for y in imp],
+                "Cost / yr, proposed": [money(imp[y]["cost_per_year_usd"]["now"]) for y in imp]}, index=[str(y) for y in imp]))
+            accept, reject = st.columns(2)
+            if accept.button("Accept", type="primary", key="accept_proposal", width="stretch"):
+                new = dict(ss.current)                 # apply only what the proposal changes, on top of today's inputs
+                for k in pr["changed"]:
+                    if k in pr["set"]:
+                        new[k] = pr["set"][k]
+                    else:
+                        new.pop(k, None)
+                ss.pending_set = new
+                ss.chat.append({"role": "assistant", "content": "Accepted: " + "; ".join(
+                    f"{LABELS.get(k, k)} {fmt(v['now'])}" for k, v in pr["changed"].items()) + "."})
+                ss.proposal = None
+                st.rerun()
+            if reject.button("Reject", key="reject_proposal", width="stretch"):
+                ss.chat.append({"role": "assistant", "content": "Kept: " + "; ".join(
+                    f"{LABELS.get(k, k)} {fmt(v['was'])}" for k, v in pr["changed"].items()) + "."})
+                ss.proposal = None
+                st.rerun()
+
     one = answer.one_minute_answer(ss.current or None)
     val = answer.value(ss.current or None)
     st.markdown("**The case's question, per weather year** (one year of the wait)")
@@ -128,10 +193,12 @@ with right:
              ("Cost per year", lambda c: money(c["cheapest_total_usd"]["with_backup_capacity_limit"]))]
     st.table(pd.DataFrame({str(y): [f(c) for _, f in lines] for y, c in per.items()}, index=[n for n, _ in lines]))
     w = one["against_waiting"]
+    be = [v["margin_at_which_both_paths_are_equal_usd_mwh"] for v in val["per_weather_year"].values()]
     st.caption(f"Waiting: {money(w['waiting_margin_lost_per_year_usd'])} of margin a year "
                f"({a['dc_mw']:g} MW × 8,760 h × ${a['margin_usd_mwh']:g}/MWh). "
                f"NPV of connecting now minus waiting: {money(val['npv_range_usd'][0])}–{money(val['npv_range_usd'][1])} "
-               f"at {a['discount_rate_pct']:g}%.")
+               f"at {a['discount_rate_pct']:g}%. Connecting now and waiting come out equal at a margin of "
+               f"${min(be):,.2f}–${max(be):,.2f}/MWh.")
 
     st.markdown("**A cut day, hour by hour**")
     h = table.hours(a)
@@ -185,7 +252,7 @@ with right:
     for k, pin in enumerate(ss.pins):
         st.markdown(f"**{pin['title']}**")
         try:
-            df, _ = table.sql(pin["sql"], table.assumptions(**(pin.get("changes") or {})))
+            df, _ = table.sql(pin["sql"], table.assumptions(**{**ss.current, **(pin.get("changes") or {})}))
             if pin["kind"] == "table" or not pin.get("x") or not pin.get("y"):
                 st.dataframe(df.head(200), hide_index=True, width="stretch")
             else:
@@ -196,7 +263,7 @@ with right:
                                  colorway=["#4c78a8", "#72b7b2", "#9d755d", "#b279a2", "#bab0ac", "#54a24b"])
                 st.plotly_chart(pf, width="stretch", key=f"pin{k}")
             if pin.get("changes"):
-                st.caption("With: " + ", ".join(f"{a_} = {v}" for a_, v in pin["changes"].items()))
+                st.caption("What-if: " + "; ".join(f"{LABELS.get(a_, a_)} = {fmt(v)}" for a_, v in pin["changes"].items()))
         except Exception as e:
             st.caption(f"Could not draw this one: {e}")
     if ss.pins and st.button("Clear pinned charts"):
@@ -233,10 +300,9 @@ with left:
                 if m.get("steps"):
                     with st.expander(f"How it got there ({len(m['steps'])} steps, {m.get('seconds', 0)}s)"):
                         for s in m["steps"]:
-                            inp = s.get("input") or {}
-                            detail = inp.get("sql") or json.dumps(inp.get("changes") or inp, default=str)
-                            st.markdown(f"- `{s['tool']}`" + (f": {detail[:400]}" if detail and detail != "{}" else "")
-                                        + (f" · error: {s['error'][:200]}" if s.get("error") else ""))
+                            st.markdown(f"- {step_line(s)}")
+                            if (s.get("input") or {}).get("sql"):
+                                st.caption(f"`{s['input']['sql'][:600]}`")
     if KEY_PROBLEM:
         st.warning("The ANTHROPIC_API_KEY secret is set but doesn't contain an Anthropic key (one starts with sk-ant-). "
                    "Fix it in the host's secrets. The panel works without it.")
@@ -261,8 +327,8 @@ with left:
         ss.asked += 1
         ss.chat.append({"role": "assistant", "content": r["answer"] or "(no answer)", "steps": r["steps"], "seconds": r["seconds"]})
         for act in r.get("ui", []):
-            if "set" in act:
-                ss.pending_set = act["set"]
+            if "propose" in act:
+                ss.proposal = act["propose"]          # a second proposal replaces the first
             if "pin" in act:
                 ss.pins = [p for p in ss.pins if p["title"] != act["pin"]["title"]] + [act["pin"]]
         st.rerun()

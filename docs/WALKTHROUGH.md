@@ -115,16 +115,30 @@ For each hour:
 | Tool | In plain words |
 |---|---|
 | **describe** | "What's in the spreadsheet?" The columns, the sources, the gaps, the assumptions. |
-| **query** | "Look something up." The analyst writes a database question (SQL) and gets the answer. It can only read; it can't change or delete anything. |
+| **query** | "Look something up." The analyst writes a database question (SQL) and gets the answer, and it has to say in one sentence what it's looking for. It can only read; it can't change or delete anything. |
 | **one-minute answer** | The case's main question, answered the same way every time for every weather year. |
 | **rerun** | "What if?" Change an assumption and see before and after. It doesn't change the app. |
 | **value** | The money: costs, and how much more connecting now is worth than waiting (the NPV). |
-| **set assumptions** | "This number IS different." It changes the app's inputs, and the side panel updates. |
-| **show** | Pins a chart to the side panel. |
+| **set assumptions** | "This number IS different." It **proposes** the change: a card appears in the side panel showing what would move, and nothing changes until you click **Accept**. |
+| **show** | Pins a chart to the side panel. The chart follows whatever inputs the app is using. |
 | **web search** | Looks up outside facts (today's gas price, the grid operator's forecast) and cites them. |
 
 **Why so few tools:** a tool per question breaks the first time someone asks something new. A general "look it up"
 tool plus "what if" on every tool covers questions nobody planned for.
+
+### Ready-made summaries, and the trap they remove
+The table holds every year of the wait, and with no load growth those years are identical copies. A lookup that
+forgets to pick one year counts everything four times: 356 cut hours instead of 89. The number check can't catch that,
+because the wrong number really did come from the data. So the code defines ready-made summaries ("views"), each one
+year of the wait:
+- **yearly:** one row per weather year;
+- **monthly:** the same totals per month;
+- **daily:** per day, with that day's high and low temperature;
+- **by hour:** per hour of the day;
+- **year1:** every hour of one year.
+
+The analyst is told to start from these. If it reads the full table without picking a year, the result comes back
+with a warning that the totals are four times one year.
 
 ---
 
@@ -141,19 +155,21 @@ tool plus "what if" on every tool covers questions nobody planned for.
 5. **Claude writes the answer.**
 6. **The reviewer checks it:** every number must appear in a tool result. If one doesn't, the answer goes back once to
    be fixed.
-7. **The app shows the answer** and applies any page changes (new assumptions, pinned charts).
+7. **The app shows the answer.** Pinned charts appear in the side panel. Any proposed input change appears as a card
+   with **Accept** and **Reject**; only Accept changes the inputs.
 8. **Everything is logged** to a trace file.
 
 ### The agent ideas worth naming, with where they show up
 
 | Idea | What it means | Where you see it |
 |---|---|---|
-| Tool use | The AI chooses; code computes | Every answer's "How it got there" list |
+| Tool use | The AI chooses; code computes | Every answer's "How it got there" list, one plain sentence per step |
 | The agent loop | Think, use a tool, look at the result, repeat | `run()` in `analyst.py` |
 | Guardrails | Rules it can't break: no verdicts, read-only data access, a cap on rounds, unknown inputs refused | The rulebook and the code |
 | Self-check | Numbers must trace to a tool | The reviewer step |
-| What-if vs decision | "What if the limit were lower?" changes nothing; "The limit IS 5,600" changes the app | `rerun` vs `set assumptions` |
-| The AI drives the screen | The chat can change inputs and pin charts | The side panel updating |
+| What-if vs decision | "What if the limit were lower?" changes nothing; "The limit IS 5,600" proposes a change | `rerun` vs `set assumptions` |
+| The agent proposes, the human commits | The AI can suggest new inputs but never apply them; you accept or reject, like approving a change to a document | The proposal card in the side panel |
+| Guarded lookups | Ready-made summaries, and a warning when a lookup would count the wait years four times | The views (section 5) |
 | Memory | Within a session, your changed assumptions and the conversation carry over | The "Assumptions changed" line in the header |
 | Research | It can look things up and cite them | `web search` |
 | Evals | An automatic test suite | `evals.py` (section 8) |
@@ -166,11 +182,15 @@ tool plus "what if" on every tool covers questions nobody planned for.
 
 - **Left, about two-thirds: the chat.**
   - It starts with four suggested questions.
-  - Every answer has a "How it got there" list showing each tool used and what it asked.
+  - Every answer has a "How it got there" list. Each step reads as one plain sentence ("Looked up: cut hours in each
+    weather year", "What if: zone limit 5,763 → 5,600"), with the database question underneath in small grey text.
 - **Right: the side panel.** It works even without the AI.
+  0. **A proposal card**, when the analyst has proposed new inputs: what would change, cut hours and cost per year
+     before and after, and **Accept** / **Reject**.
   1. **The case's question, per weather year:** cut hours, cut MWh, what homes cover, what's left, and cost per year,
      with one column per year.
-  2. **One line on waiting:** the margin lost per year, and the NPV of connecting now minus waiting.
+  2. **One line on waiting:** the margin lost per year, the NPV of connecting now minus waiting, and the margin at
+     which the two come out equal ($0.34 to $1.78 per MWh at the case's numbers).
   3. **A cut day, hour by hour.** Pick a year, then one of its worst days.
      - Top chart: the area's power use plus the site, against the dashed limit. The shaded part is what the site
        must cut.
@@ -179,28 +199,36 @@ tool plus "what if" on every tool covers questions nobody planned for.
   5. **Assumptions:** every input, grouped (site, weather, homes, costs, money). Edit any of them and the panel
      updates instantly.
 
-The chat and the panel share the same assumptions. Change one anywhere and both see it.
+The chat and the panel share the same assumptions. Edits you make in the panel apply at once; changes the analyst
+suggests wait for your Accept.
 
 ---
 
 ## 8. How we know it works (`evals.py`)
 
 There are three layers of automatic tests, and all of them pass.
-- **26 checks on the numbers.** Among them:
+- **32 checks on the numbers.** Among them:
   - energy balances every hour (what's cut = what homes cover + what's left);
   - homes never run more than 4 hours a day;
   - hotter weather always means more cuts;
   - the NPV matches a hand calculation;
   - the database tool can't read or change files;
-  - a change recalculates in under 2 seconds.
-- **5 checks on the agent loop.** These use a scripted stand-in for Claude to confirm that:
+  - a change recalculates in under 2 seconds;
+  - the analyst can only propose input changes, never apply them;
+  - the yearly summary matches the main answer (24, 51, 89 and 56 cut hours);
+  - a lookup that forgets to pick a wait year gets the warning;
+  - a cold January changes January and leaves June to August exactly as they were.
+- **6 checks on the agent loop.** These use a scripted stand-in for Claude to confirm that:
   - a bad database question gets fixed;
   - a made-up number gets caught;
   - long web searches finish;
+  - every lookup keeps its plain-English sentence;
   - the round cap holds.
-- **10 live questions,** one of each kind a developer asks (what happened, why, compare, what if, what it's worth,
+- **12 live questions,** one of each kind a developer asks (what happened, why, compare, what if, what it's worth,
   how sure). On top of those come:
-  - a live input change, which has to land within 60 seconds;
+  - a live input change, which has to be proposed (not applied) within 60 seconds and never described as done;
+  - a question with a known answer: 89 cut hours in the 2024 weather year, never the 4× mistake of 356;
+  - a cold January on its own;
   - an out-of-scope question;
   - a "just tell me yes or no" trap. It gives the numbers, not a verdict.
 
@@ -221,6 +249,8 @@ There are three layers of automatic tests, and all of them pass.
 - **Heat:** 3°F hotter roughly doubles the cut hours or more (2024 goes from 89 to 192).
 - **The limit:** 100 MW lower adds 22 to 25 cut hours a year.
 - **The margin assumption:** the NPV moves almost one-for-one with it.
+- **A cold January on its own** (10°F colder, summers unchanged) adds winter cuts; in the 2025 weather year January
+  goes from 7 to 49 cut hours.
 
 Gas prices move the cost of covering cuts, but that cost is small next to the margin lost by waiting.
 
@@ -234,7 +264,7 @@ Gas prices move the cost of covering cuts, but that cost is small next to the ma
 | 1–2 | Click the first suggested question | "Here's the case's question, answered the same way for each of four real weather years. No verdict: the range is the honest answer." |
 | 2–3 | Open "How it got there" | "The AI chose this tool; code did the maths; a check confirmed every number came from the code." |
 | 3–4 | Ask "Why is 2024 so much worse than 2022?" | "Now it's writing its own database questions: a hotter, longer July, and homes can't keep up in a long heat wave." |
-| 4–5 | Type "The utility says the limit is actually 5,600 MW" | "That's a fact, not a what-if, so it changes the inputs. Watch the panel update." |
+| 4–5 | Type "The utility says the limit is actually 5,600 MW", then click **Accept** on the card | "That's a fact, not a what-if, so it proposes a change. The agent proposes, the human commits: nothing moves until I accept. Now the whole panel updates." |
 | 5–6 | Ask "What if summers run 3 degrees hotter?" | "A what-if: before and after, without changing anything. Heat is the biggest driver." |
 | 6–7 | Ask "How much of this is real data?" | "It's straight about what's real, estimated and invented. A real home-flexibility program's data plugs into the invented layer; nothing else changes." |
 

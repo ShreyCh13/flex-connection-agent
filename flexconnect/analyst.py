@@ -8,7 +8,8 @@ The loop: Claude picks a tool -> code runs it -> the result goes back -> repeat 
   rerun               any "what if": before and after a change to the assumptions, per weather year (incl. NPV)
   value               costs by resource, NPV of connecting flexibly now against waiting, how it moves with
                       discount rate and margin; a whole-project view when capex is given
-  set_assumptions     change the app's assumptions when the developer says a number is different (the panel updates)
+  set_assumptions     propose new assumptions when the developer says a number is different; the developer accepts
+                      or rejects it in the panel (the agent proposes, the human commits)
   show                pin a chart or table to the app's side panel
   web_search          outside facts only (Anthropic server tool)
 Every tool takes `changes` to the assumptions; the app's current assumptions ride underneath every call.
@@ -50,17 +51,18 @@ How you answer:
 - For the developer's main question (how often we're cut, what homes cover, what's left, the cheapest way to cover it, \
 the cost against waiting), call one_minute_answer and present it so it reads in about a minute: a few lines and one \
 small table across the weather years. Lead with what happens, not with a judgment.
-- For anything else, use query: write one SELECT over the table `hours` and aggregate in SQL (counts, sums, by month or \
-hour, top days). Use describe first if you need column names. Filter wait_year = 1 for one year of a case unless the \
-question is about the whole wait.
+- For anything else, use query: one SELECT, aggregated in SQL. Start from the views (yearly, monthly, daily, by_hour, \
+year1); each is one year of the wait per weather year. Query hours directly only for questions about the whole wait. \
+Use describe first if you need column names. Give every query a one-sentence purpose for the developer.
 - For any "what if" (hotter or colder weather, load growth, gas prices, a bigger or smaller home program, other \
 costs, a different limit or site size), find the assumption that expresses it (describe lists them with notes) and call \
 rerun. Report what moved, per weather year. If the question needs an outside number (a grid operator's load forecast, \
 gas futures), find it with web_search, say where it came from, then rerun with it. If no assumption can express the \
 question, say so plainly rather than stretching one.
 - When the developer tells you a number IS different ("the limit is 5,600", "our margin is $300", "use 10%"), call \
-set_assumptions: the app's assumptions change and everything after uses them. A hypothetical ("what if...") is rerun, \
-not set_assumptions. To go back to the case's value, set it to null.
+set_assumptions. That only proposes the change: say you have proposed it and the developer can accept it in the panel. \
+Never say it is changed or now in effect. A hypothetical ("what if...") is rerun, not set_assumptions. To go back to \
+the case's value, propose null.
 - For money questions (what it's worth, NPV, cost per MWh, margins, discount rates, the whole project), call value. \
 The discount rate (8%) is a placeholder and there is no capex in the case: say so when they matter, and use the \
 developer's numbers when given. Keep it high level: no tax, debt or financing structure.
@@ -78,6 +80,7 @@ the PJM West hub, not hourly Pepco prices, and are context only (no cost uses th
 outside facts, and cite them.
 - Write plainly for a business reader. Short. Markdown is fine: one table at most."""
 
+PURPOSE = {"type": "string", "description": "One sentence for the developer on what this lookup finds, e.g. Cut hours in each weather year, one year of the wait."}
 CHANGES = ("assumption -> value, e.g. {\"temp_shift_f\": 4} or {\"gas_usd_mmbtu\": 8, \"growth_pct\": 2}. "
            "Names: " + ", ".join(table.DEFAULTS))
 _obj = lambda **props: {"type": "object", "properties": props}
@@ -85,9 +88,11 @@ TOOL_SPECS = [
     {"name": "describe", "description": "What the hourly table holds: cases, every column with its source tag "
      "(real / modeled / simulated / calc / flag), sources, filled gaps per weather year, the assumptions with notes.",
      "input_schema": _obj(changes={"type": "object", "description": CHANGES})},
-    {"name": "query", "description": "Run ONE read-only SQL SELECT (DuckDB) over the table `hours` (one row per "
-     "weather_year x wait_year x hour). Aggregate in SQL; at most 200 rows come back.",
-     "input_schema": {**_obj(sql={"type": "string"}, changes={"type": "object", "description": CHANGES}), "required": ["sql"]}},
+    {"name": "query", "description": "Run ONE read-only SQL SELECT (DuckDB). Views, each one year of the wait: yearly, "
+     "monthly, daily, by_hour (sums per weather year and period) and year1 (every hourly row). The table hours holds "
+     "every wait year; use it only for the whole wait. Aggregate in SQL; at most 200 rows come back.",
+     "input_schema": {**_obj(sql={"type": "string"}, purpose=PURPOSE, changes={"type": "object", "description": CHANGES}),
+                      "required": ["sql", "purpose"]}},
     {"name": "one_minute_answer", "description": "The developer's main question answered for every weather year: "
      "cut hours / MWh / when, what homes cover and when, what's left, the cost of covering it with backup or pausing, "
      "the range across years, and the cost against waiting. Also says which data is real or simulated.",
@@ -100,16 +105,18 @@ TOOL_SPECS = [
     {"name": "rerun", "description": "What if: the one-minute numbers and NPV per weather year before and after "
      "changing assumptions, with what moved and when the cuts now happen. Does not change the app.",
      "input_schema": {**_obj(changes={"type": "object", "description": CHANGES}), "required": ["changes"]}},
-    {"name": "set_assumptions", "description": "The developer says a number is different: change the app's "
-     "assumptions (null = back to the case's value). Returns what moved, like rerun, and updates the side panel.",
+    {"name": "set_assumptions", "description": "The developer says a number is different: propose changing the app's "
+     "assumptions (null = back to the case's value). Returns what would move, like rerun. Nothing changes until the "
+     "developer accepts the proposal in the side panel.",
      "input_schema": {**_obj(changes={"type": "object", "description": CHANGES}), "required": ["changes"]}},
-    {"name": "show", "description": "Pin a chart or table to the app's side panel. Give a short title, one SELECT over "
-     "`hours`, the chart kind, the x column and the y column(s).",
-     "input_schema": {**_obj(title={"type": "string"}, sql={"type": "string"},
+    {"name": "show", "description": "Pin a chart or table to the app's side panel. Give a short title, one SELECT "
+     "(prefer the views), the chart kind, the x column and the y column(s). The chart follows the app's assumptions; "
+     "pass changes only for a what-if chart.",
+     "input_schema": {**_obj(title={"type": "string"}, sql={"type": "string"}, purpose=PURPOSE,
                              kind={"type": "string", "enum": ["line", "bar", "table"]},
                              x={"type": "string"}, y={"type": "array", "items": {"type": "string"}},
                              changes={"type": "object", "description": CHANGES}),
-                      "required": ["title", "sql", "kind"]}},
+                      "required": ["title", "sql", "kind", "purpose"]}},
 ]
 WEB_SEARCH = {"type": "web_search_20260209", "name": "web_search", "max_uses": 3}
 READERS = {"describe": answer.describe, "query": answer.query, "one_minute_answer": answer.one_minute_answer,
@@ -168,19 +175,27 @@ def _call(name, args, current):
     args = dict(args)
     if name == "rerun":
         return answer.rerun(args.get("changes") or {}, base_changes=current or None), None
+    args.pop("purpose", None)                                        # for the trail only; the tools don't take it
     if name == "set_assumptions":
         new = _merge(current, args.get("changes"))
         table.assumptions(**new)                                     # raises on an unknown name
-        out = answer.rerun({k: v for k, v in new.items()} | {k: None for k in (current or {}) if k not in new},
-                           base_changes=current or None) if new != (current or {}) else {"note": "nothing changed"}
-        out["ui"] = {"set": new}
+        if new == (current or {}):
+            return {"note": "nothing would change"}, None
+        out = answer.rerun(new | {k: None for k in (current or {}) if k not in new}, base_changes=current or None)
+        impact = {y: {m: out["per_weather_year"][y][m] for m in ("cut_hours", "cost_per_year_usd", "npv_flexible_minus_waiting_usd")}
+                  for y in out["per_weather_year"]}
+        out["status"] = "proposed, not applied until the developer accepts"
+        out["ui"] = {"propose": {"set": new, "was": dict(current or {}), "changed": out["changed_assumptions"], "impact": impact}}
         return out, new
     if name == "show":
-        a = _merge(current, args.pop("changes", None))
-        rows = answer.query(args["sql"], a or None)
+        pin_changes = args.pop("changes", None) or {}               # only what Claude asked for: the pin follows the app
+        rows = answer.query(args["sql"], _merge(current, pin_changes) or None)
         spec = {"title": args["title"], "sql": args["sql"], "kind": args["kind"], "x": args.get("x"),
-                "y": args.get("y") or [], "changes": a}
-        return {"pinned": args["title"], "row_count": rows["row_count"], "ui": {"pin": spec}}, None
+                "y": args.get("y") or [], "changes": pin_changes}
+        out = {"pinned": args["title"], "row_count": rows["row_count"], "ui": {"pin": spec}}
+        if rows.get("warning"):
+            out["warning"] = rows["warning"]
+        return out, None
     args["changes"] = _merge(current, args.get("changes")) or None
     return READERS[name](**args), None
 
@@ -259,7 +274,9 @@ def run(question, history=None, client=None, verbose=False, current=None):
             if out.get("ui"):
                 ui.append(out["ui"])
             outputs.append(out)
-            steps.append({"tool": b.name, "input": dict(b.input), "ms": round(1000 * (time.time() - t0)), "error": out.get("error")})
+            steps.append({"tool": b.name, "input": dict(b.input), "purpose": (b.input or {}).get("purpose"),
+                          "changed": out.get("changed_assumptions"), "ms": round(1000 * (time.time() - t0)),
+                          "error": out.get("error")})
             if verbose:
                 print(f"[{turn}] {b.name} {json.dumps(dict(b.input))[:160]}" + (f"  ERROR {out['error'][:120]}" if out.get("error") else ""))
             results.append({"type": "tool_result", "tool_use_id": b.id, "content": json.dumps(out, default=str),

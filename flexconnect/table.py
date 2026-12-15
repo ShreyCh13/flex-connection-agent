@@ -33,6 +33,7 @@ DEFAULTS = {
     "wait_years": 4,
     "growth_pct": 0.0,             # zone load growth per year of the wait (a forecast path; 0 = flat)
     "temp_shift_f": 0.0,           # every hour hotter (+) or colder (-) than the real year, in F
+    "temp_shift_months": None,     # months (1-12) the shift applies to, e.g. [1] for a cold January; None = all months
     "home_cap_mw": 70,             # home program size: MW it can turn down at its best hour in the real years
     "home_hours_per_day": 4,
     "forecast_error_pct": 0.0,     # day-ahead load forecast error when choosing home hours (0 = perfect foresight)
@@ -60,7 +61,8 @@ COLUMNS = {
     "wait_year": ("", "year of the wait (1..wait_years); only differs from year 1 when growth_pct is not 0"),
     "date": ("", "calendar date in the weather year"),
     "month": ("", "1-12"), "hour": ("", "hour ending, EST, 1-24"), "weekday": ("", "0 = Monday"),
-    "temp_f": ("real", "air temperature at the zone's airport station (F), plus temp_shift_f; NOAA where it has a reading"),
+    "temp_f": ("real", "air temperature at the zone's airport station (F), plus temp_shift_f in temp_shift_months; NOAA "
+               "where it has a reading"),
     "temp_source": ("flag", "NOAA (observed) or ERA5 (modeled reanalysis, used where NOAA has no reading)"),
     "zone_mw_actual": ("real", "EIA-930 hourly zone demand as reported that year (MW)"),
     "zone_mw": ("real shape, rescaled", "that year's hourly load rescaled to 2025 total energy, plus the modeled effect "
@@ -166,6 +168,13 @@ def assumptions(**changes):
     if unknown:
         raise ValueError(f"unknown assumption(s) {sorted(unknown)}; known: {sorted(DEFAULTS)}")
     a = {**DEFAULTS, **{k: v for k, v in changes.items() if v is not None}}
+    months = a["temp_shift_months"]
+    if months is not None:
+        if isinstance(months, (int, float)):
+            months = [months]
+        if not months or not all(isinstance(m, (int, float)) and 1 <= m <= 12 for m in months):
+            raise ValueError("temp_shift_months must be a list of months 1-12, e.g. [1] for January")
+        a["temp_shift_months"] = sorted({int(m) for m in months})
     if a["limit_mw"] is None:
         a["limit_mw"] = round(data.zone_peak(ZONE) - a["headroom_mw"])
     if a["backup_mw"] is None:
@@ -194,8 +203,16 @@ def _engine_params(a):
             "pause_cost": a["pause_cost"], "fcst_mape_pct": a["forecast_error_pct"], "permit_hours": None}
 
 
+def _shift(b, a):
+    """The temperature shift for each row: temp_shift_f in the chosen months (all months by default), 0 elsewhere."""
+    months = a["temp_shift_months"]
+    if months is None:
+        return np.full(len(b), float(a["temp_shift_f"]))
+    return np.where(b.month.isin(months).values, float(a["temp_shift_f"]), 0.0)
+
+
 def _devices(b, model, a, shift):
-    """Home load by device at a temperature shift, with this run's shares and turn-down depths."""
+    """Home load by device at a temperature shift (one number, or one per row), with this run's shares and depths."""
     wx_shift = homes.weather_mw(b, model, shift)
     zone = b.zone_mw_2025.values + wx_shift - homes.weather_mw(b, model, 0.0)
     return zone, wx_shift, homes.home_load(b, wx_shift, zone, a["res_share_pct"] / 100)
@@ -210,7 +227,8 @@ def _run(key):
     _, _, dev0 = _devices(b, model, a, 0.0)                     # enrollment is sized on the real years
     depth = {d: a[f"{d}_turn_down_pct"] / 100 for d in ("hvac", "wh", "ev")}
     enrollment = homes.enrollment_for(dev0, a["home_cap_mw"], depth)
-    zone_all, wx_all, dev = _devices(b, model, a, a["temp_shift_f"])
+    shift = _shift(b, a)
+    zone_all, wx_all, dev = _devices(b, model, a, shift)
     avail = homes.flexible(dev, enrollment, depth)
     frames = []
     for wy in data.YEARS:
@@ -222,7 +240,7 @@ def _run(key):
             fcst = engine._forecast(zone, a["forecast_error_pct"], np.random.default_rng(wy * 10 + k))
             r = engine.run_year(zone, fcst, p, flex)        # homes chosen on a day-ahead forecast of the day's load
             f = rows.drop(columns="zone_mw_2025").assign(wait_year=k, zone_mw=zone.ravel())
-            f["temp_f"] = (rows.temp_f + a["temp_shift_f"]).round(1)
+            f["temp_f"] = (rows.temp_f + shift[m]).round(1)
             f["weather_mw"] = wx_all[m]
             f["home_hvac_mw"], f["home_wh_mw"], f["home_ev_mw"], f["home_other_mw"] = (dev[d][m] for d in ("hvac", "wh", "ev", "other"))
             f["home_mw"] = f.home_hvac_mw + f.home_wh_mw + f.home_ev_mw + f.home_other_mw
@@ -252,14 +270,39 @@ def hours(a=None):
 
 
 # ---- reading the table --------------------------------------------------------------------------------------------------
+# Named views, defined once: every one is ONE year of the wait (wait_year = 1). At zero growth the wait years are
+# identical copies, so a query over `hours` that forgets wait_year counts everything wait_years times.
+_SUMS = ("sum((cut_mw > 0)::int) AS cut_hours, sum(cut_mw) AS cut_mwh, sum(homes_cover_mw) AS homes_mwh, "
+         "sum(left_mw) AS left_mwh, sum(backup_mw) AS backup_mwh, sum(pause_mw) AS pause_mwh, "
+         "sum(cost_homes) AS cost_homes_usd, sum(cost_backup) AS cost_backup_usd, sum(cost_pause) AS cost_pause_usd, "
+         "sum(cost_homes + cost_backup + cost_pause) AS cost_usd")
+VIEWS = {
+    "year1": "SELECT * FROM hours WHERE wait_year = 1",
+    "yearly": f"SELECT weather_year, {_SUMS} FROM year1 GROUP BY 1 ORDER BY 1",
+    "monthly": f"SELECT weather_year, month, {_SUMS} FROM year1 GROUP BY 1, 2 ORDER BY 1, 2",
+    "daily": f"SELECT weather_year, date, {_SUMS}, max(temp_f) AS max_temp_f, min(temp_f) AS min_temp_f "
+             "FROM year1 GROUP BY 1, 2 ORDER BY 1, 2",
+    "by_hour": f"SELECT weather_year, hour, {_SUMS} FROM year1 GROUP BY 1, 2 ORDER BY 1, 2",
+}
+VIEW_NOTES = {
+    "year1": "every hourly row of wait year 1 (all columns of hours)",
+    "yearly": "one row per weather year: cut hours, cut MWh, homes MWh covered, left MWh, backup MWh, pause MWh, costs",
+    "monthly": "the same sums per weather year and month",
+    "daily": "the same sums per weather year and date, plus that day's max and min temperature",
+    "by_hour": "the same sums per weather year and hour of day (hour ending, EST)",
+}
+
+
 def sql(query, a=None, max_rows=200):
-    """Run one read-only SELECT over the table `hours`. No file or network access."""
+    """Run one read-only SELECT over the table `hours` and its views. No file or network access."""
     q = query.strip().rstrip(";")
     if not q.lower().startswith(("select", "with")) or ";" in q:
         raise ValueError("one SELECT (or WITH ... SELECT) statement over the table `hours`")
     con = duckdb.connect(config={"enable_external_access": False})
     try:
         con.register("hours", hours(a))
+        for name, body in VIEWS.items():
+            con.execute(f"CREATE VIEW {name} AS {body}")
         con.execute("SET lock_configuration=true")
         df = con.sql(q).df()
     finally:

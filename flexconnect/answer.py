@@ -11,6 +11,8 @@ Every tool takes `changes` (assumption -> value), so any question can be asked o
 
 No verdicts: the answer lays out the numbers for each case; the developer judges.
 """
+import re
+
 import pandas as pd
 
 from . import data, table
@@ -31,6 +33,8 @@ def describe(changes=None):
                   "how": "each real weather year is replayed as a year of the wait; zone load keeps that year's hourly "
                          "shape, rescaled to 2025 total energy (plus growth_pct per wait year)"},
         "table": "hours: one row per weather_year x wait_year x hour (365 x 24 per year; Feb 29 dropped; hour-ending EST)",
+        "views": {**table.VIEW_NOTES, "note": "Prefer the views. Read hours directly only for the whole wait or a "
+                                              "column the views lack."},
         "columns": {c: f"[{tag}] {meaning}" if tag else meaning for c, (tag, meaning) in table.COLUMNS.items()},
         "sources": table.SOURCES,
         "gaps_by_weather_year": table.data_gaps(),
@@ -39,6 +43,8 @@ def describe(changes=None):
             "growth_pct": "zone load growth per year of the wait; year 1 is unchanged",
             "temp_shift_f": "every hour of every weather year this many F hotter (+) or colder (-); moves zone load "
                             "and home HVAC through the fitted weather model",
+            "temp_shift_months": "limit temp_shift_f to these months, e.g. [1] with -10 for a cold January; summers "
+                                 "stay as they were. Default: all months",
             "home_cap_mw": "home program size at its best hour in the real years; enrollment is sized to it",
             "forecast_error_pct": "homes are scheduled day-ahead; with an error, some calls land on the wrong hours",
             "gas_usd_mmbtu": f"when set, backup $/MWh = backup_heat_rate x gas + {round(table.backup_non_fuel(a), 2)} "
@@ -51,12 +57,17 @@ def describe(changes=None):
 
 
 def query(sql, changes=None):
-    df, cut = table.sql(sql, table.assumptions(**(changes or {})))
+    a = table.assumptions(**(changes or {}))
+    df, cut = table.sql(sql, a)
     num = df.select_dtypes("number").columns
     df[num] = df[num].round(2)
     out = {"rows": df.head(200).astype({c: str for c in df.columns if c not in num}).to_dict("records"), "row_count": len(df)}
     if cut:
         out["note"] = f"showing 200 of {len(df)} rows; aggregate or add LIMIT"
+    if re.search(r"\bhours\b", sql, re.I) and "wait_year" not in sql.lower():   # the 4x trap, flagged in code
+        n = int(a["wait_years"])
+        out["warning"] = (f"This reads all {n} wait years; at zero growth they are identical copies, so totals are "
+                          f"{n}x one year. Use the views or filter wait_year = 1.")
     return out
 
 

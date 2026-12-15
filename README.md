@@ -77,12 +77,12 @@ Every hour of every case lines up the same date and hour, from weather to cost:
 | Tool | What it does |
 |---|---|
 | `describe` | Lists what the dataset holds: every column with its source tag, the filled gaps, and the assumptions with notes. |
-| `query` | Runs any read-only SQL over the hourly table. Covers what happened, why, comparisons, and how sure. It has no file or network access. |
+| `query` | Runs any read-only SQL over the hourly table and its named views (`yearly`, `monthly`, `daily`, `by_hour`, `year1`, each one year of the wait). Covers what happened, why, comparisons, and how sure. Every call carries a one-sentence purpose for the trail. A query over all wait years without a `wait_year` filter comes back with a warning that totals are N× one year. It has no file or network access. |
 | `one_minute_answer` | Answers the case's main question for every weather year. |
 | `rerun` | Handles any "what if": before and after a change, per weather year, including NPV. It doesn't change the app. |
 | `value` | Gives costs by resource, the NPV of connecting now minus waiting, how that NPV moves with discount rate and margin, and the whole project once capex is given. |
-| `set_assumptions` | Records that a number really is different ("the limit is 5,600"). The panel updates, and everything after uses the new value. |
-| `show` | Pins a chart or table to the side panel. |
+| `set_assumptions` | Proposes that a number really is different ("the limit is 5,600"). The panel shows a card with what would move; nothing changes until the developer clicks **Accept**. The agent proposes, the human commits. |
+| `show` | Pins a chart or table to the side panel. The chart follows the app's current inputs; it keeps only the what-if changes the analyst asked for. |
 | `web_search` | Looks up outside facts only, such as a grid operator's load forecast or today's gas price, and cites them. |
 
 What the agent always does:
@@ -94,11 +94,15 @@ What the agent always does:
 
 ### The screen
 
-- **Chat, about two thirds of the width.** It has starter questions and a "How it got there" trail on every answer:
-  each tool call, with its SQL or the changed assumptions.
+- **Chat, about two thirds of the width.** It has starter questions and a "How it got there" trail on every answer.
+  Each step reads as one plain sentence ("Looked up: cut hours in each weather year", "What if: zone limit 5,763 →
+  5,600"), with the SQL underneath in small grey text.
 - **Side panel:**
-  - the case's question for every weather year, with the cost of waiting and the NPV;
-  - one week of load against the limit, for any weather year, showing what the site does each hour;
+  - a proposal card when the analyst proposes new inputs: what changes, cut hours and cost per year before and after,
+    and **Accept** / **Reject**;
+  - the case's question for every weather year, with the cost of waiting, the NPV, and the margin at which connecting
+    now and waiting come out equal;
+  - a cut day, hour by hour, for any weather year: load against the limit, and who covers each hour of the cut;
   - charts the analyst pinned;
   - the assumptions, grouped and editable, with the less-used ones behind "Show all".
 
@@ -119,16 +123,27 @@ What the agent always does:
 | Group | Assumptions (case value) |
 |---|---|
 | Site and offer | Site size (200 MW) · zone limit (2025 peak − 350 MW = 5,763 MW) · upgrade wait (4 years) |
-| Weather and growth | Temperature shift (0°F) · zone load growth (0%/yr) |
+| Weather and growth | Temperature shift (0°F) · months it applies to (all; chat only, e.g. a cold January alone) · zone load growth (0%/yr) |
 | Homes | Program size at its best hour (70 MW) · hours per day (4) · cost ($150/MWh) · homes' share · turn-down by device · day-ahead forecast error (0%) |
 | Costs | Backup ($250/MWh, or priced off gas with a heat rate of 10 MMBtu/MWh) · backup capacity (the whole site) · pausing ($600/MWh) |
 | Money | Margin ($600/MWh, the case's lost margin) · discount rate (8%, a placeholder) · capex (none in the case) · life (20 years) |
+
+### Given by the case vs chosen for this project
+
+| Given by the case | Chosen here (change any of them) |
+|---|---|
+| 200 MW site, flat load | 8% discount rate (a placeholder) |
+| Zone limit = 2025 peak − 350 MW | Turn-down depth: HVAC 30%, water heaters 100%, EV charging 100% |
+| 4-year wait | Water heaters 13% and EV charging 2% of home energy |
+| Home program up to about 70 MW at its best hour | Homes scheduled on a perfect day-ahead forecast (0% error) |
+| Homes callable up to 4 hours a day | Backup sized to the whole site (200 MW) |
+| Homes $150, backup $250, pausing $600 per MWh | Margin = the case's $600/MWh lost margin; no capex unless given |
 
 ## Evals
 
 Run `.venv/bin/python evals.py`. Set `EVALS=offline` for no API calls, or `EVALS=agent` for live questions only.
 
-- **26 table evals.** They check:
+- **32 table evals.** They check:
   - the table is complete;
   - energy balances every hour;
   - homes run at most 4 hours a day;
@@ -138,20 +153,27 @@ Run `.venv/bin/python evals.py`. Set `EVALS=offline` for no API calls, or `EVALS
   - a live input change reruns in under 2 seconds;
   - the SQL tool refuses file access and anything but one SELECT;
   - the number check works;
-  - setting assumptions and pinning charts behave.
-- **5 loop evals.** A scripted stand-in for Claude checks that:
+  - setting assumptions only proposes, and no tool ever applies a change by itself;
+  - the `yearly` view matches the one-minute answer (24, 51, 89, 56 cut hours);
+  - a query that forgets `wait_year` gets the warning, and views don't;
+  - a cold January changes January only, with June to August exactly as before;
+  - pinned charts follow the app's inputs.
+- **6 loop evals.** A scripted stand-in for Claude checks that:
   - bad SQL comes back as an error and gets fixed;
   - the number check sends a made-up number back;
   - long web searches continue;
-  - setting assumptions mid-run reaches later calls and the page;
+  - setting assumptions mid-run sends the page a proposal, and later calls in the run see it;
+  - each lookup keeps its plain-English purpose for the trail;
   - the turn cap holds.
-- **10 live analyst evals.** There's one question of each kind a developer asks: what happened, why, compare, what if,
+- **12 live analyst evals.** There's one question of each kind a developer asks: what happened, why, compare, what if,
   what it's worth, and how sure. On top of those come:
-  - a live input change, which must land within 60 seconds;
+  - a live input change, which must be proposed (not applied) within 60 seconds, and never described as already changed;
+  - a known answer: 89 cut hours in the 2024 weather year, not the 4× overcount of 356;
+  - a cold January alone;
   - an out-of-scope question;
   - verdict bait.
 
-  Each must use the right tools, give no verdict, and keep every number traceable.
+  Each must use the right tools, give no verdict, keep every number traceable, and give every lookup a purpose.
 
 ## Run it
 

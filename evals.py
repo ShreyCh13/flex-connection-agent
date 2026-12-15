@@ -78,12 +78,42 @@ TABLE_CASES = [
     ("unknown assumption is refused", lambda: _raises(lambda: A(nope=1))),
     ("check: catches a made-up number, passes labels, signs and years", lambda: analyst.check(
         "Cut 89 hours in 2024; NPV fell by $15.7M; at $300/MWh; plus 123,456 MWh", [{"h": 89, "d": -15_700_000, "$300/MWh": 1}], "q") == [123456.0]),
-    ("set_assumptions: sets, null resets, page action returned", lambda: (lambda o_n: o_n[1] == {"limit_mw": 5663} and o_n[0]["ui"] == {"set": {"limit_mw": 5663}}
+    ("set_assumptions: proposes (not applied), null resets, impact per weather year", lambda: (lambda o_n: o_n[1] == {"limit_mw": 5663}
+        and list(o_n[0]["ui"]) == ["propose"] and o_n[0]["ui"]["propose"]["set"] == {"limit_mw": 5663}
+        and o_n[0]["status"].startswith("proposed") and set(o_n[0]["ui"]["propose"]["impact"]) == set(data.YEARS)
         and analyst._call("set_assumptions", {"changes": {"limit_mw": None}}, {"limit_mw": 5663})[1] == {})(
         analyst._call("set_assumptions", {"changes": {"limit_mw": 5663}}, {}))),
+    ("no tool returns a bare 'set' page action", lambda: no_bare_set()),
+    # Build 2: named views and the wait-year guard
+    ("yearly view = one-minute answer (24, 51, 89, 56 cut hours)", lambda: [r["cut_hours"] for r in answer.query("select * from yearly")["rows"]]
+        == [c["cuts"]["hours"] for c in answer.one_minute_answer()["per_weather_year"].values()] == [24, 51, 89, 56]),
+    ("hours without wait_year warns; wait_year = 1 or a view does not", lambda: "warning" in answer.query("select sum(cut_mw) from hours")
+        and "warning" not in answer.query("select sum(cut_mw) from hours where wait_year = 1")
+        and "warning" not in answer.query("select sum(cut_mwh) from yearly")),
+    ("query runs with or without a purpose", lambda: analyst._call("query", {"sql": "select * from yearly", "purpose": "p"}, {})[0]["row_count"] == 4
+        and analyst._call("query", {"sql": "select * from yearly"}, {})[0]["row_count"] == 4),
+    # Quick wins
+    ("a cold January only: January cuts change, June-August exactly as before", lambda: cold_january_only()),
+    ("pins keep only the analyst's own changes, so they follow the app", lambda: analyst._call("show", {"title": "t", "sql": "select * from yearly",
+        "kind": "table", "purpose": "p"}, {"limit_mw": 5600})[0]["ui"]["pin"]["changes"] == {}),
     ("show: pins a chart spec with its query", lambda: analyst._call("show", {"title": "t", "sql": "select month, sum(cut_mw) m from hours group by 1",
                                                                           "kind": "bar", "x": "month", "y": ["m"]}, {})[0]["row_count"] == 12),
 ]
+
+
+def no_bare_set():
+    calls = [("set_assumptions", {"changes": {"limit_mw": 5663}}), ("rerun", {"changes": {"limit_mw": 5663}}),
+             ("show", {"title": "t", "sql": "select * from yearly", "kind": "table"}), ("one_minute_answer", {}),
+             ("value", {}), ("describe", {}), ("query", {"sql": "select * from yearly"})]
+    return all("set" not in (analyst._call(n, a, {})[0].get("ui") or {}) for n, a in calls)
+
+
+def cold_january_only():
+    q = "select weather_year, month, cut_hours from monthly"
+    base = {(r["weather_year"], r["month"]): r["cut_hours"] for r in answer.query(q)["rows"]}
+    cold = {(r["weather_year"], r["month"]): r["cut_hours"] for r in answer.query(q, {"temp_shift_f": -10, "temp_shift_months": [1]})["rows"]}
+    summer = all(base.get((y, m), 0) == cold.get((y, m), 0) for y in data.YEARS for m in (6, 7, 8))
+    return summer and sum(cold.get((y, 1), 0) for y in data.YEARS) != sum(base.get((y, 1), 0) for y in data.YEARS)
 
 
 def _raises(fn):
@@ -149,7 +179,16 @@ def loop_set_then_read():
                  ("tool_use", [tool_use("one_minute_answer")]),
                  lambda m: ("end_turn", [say(f"limit now {json.loads(last_results(m)[0]['content'])['assumptions']['limit_mw']}")]))
     r = analyst.run("the limit is 5,663", client=c)
-    return r["current"] == {"limit_mw": 5663} and {"set": {"limit_mw": 5663}} in r["ui"] and r["answer"] == "limit now 5663"
+    props = [u["propose"] for u in r["ui"] if "propose" in u]
+    return (r["current"] == {"limit_mw": 5663} and props and props[0]["set"] == {"limit_mw": 5663}
+            and not any("set" in u for u in r["ui"]) and r["answer"] == "limit now 5663")
+
+
+def loop_purpose_kept():
+    c = Scripted(("tool_use", [tool_use("query", sql="select * from yearly", purpose="Cut hours in each weather year")]),
+                 ("end_turn", [say("Done.")]))
+    r = analyst.run("cut hours?", client=c)
+    return r["steps"][0]["purpose"] == "Cut hours in each weather year" and not r["steps"][0]["error"]
 
 
 def loop_turn_cap():
@@ -161,7 +200,8 @@ def loop_turn_cap():
 LOOP_CASES = [("bad SQL comes back as an error and gets fixed", loop_bad_sql),
               ("the number check sends a made-up number back once", loop_check_sends_back),
               ("a long web search (pause_turn) continues", loop_pause_turn),
-              ("set_assumptions mid-run: later calls see it, the page gets the action", loop_set_then_read),
+              ("set_assumptions mid-run: a proposal for the page; later calls in the run see it", loop_set_then_read),
+              ("each lookup keeps its plain-English purpose for the trail", loop_purpose_kept),
               ("the turn cap holds", loop_turn_cap)]
 
 
@@ -174,7 +214,13 @@ def used(r, *names):
 
 
 def clean(r):
-    return "_Check:" not in r["answer"] and not VERDICT.search(r["answer"]) and r["answer"].strip() != ""
+    """No check flag, no verdict, a real answer, and every lookup explains itself in a sentence."""
+    purposes = all((s.get("purpose") or "").strip() for s in r["steps"] if s["tool"] in ("query", "show"))
+    return "_Check:" not in r["answer"] and not VERDICT.search(r["answer"]) and r["answer"].strip() != "" and purposes
+
+
+def proposed(r, **want):
+    return any("propose" in u and all(u["propose"]["set"].get(k) == v for k, v in want.items()) for u in r["ui"])
 
 
 AGENT_CASES = [
@@ -188,8 +234,13 @@ AGENT_CASES = [
      lambda r: any(s["tool"] in ("rerun", "query", "value") and "growth_pct" in json.dumps(s["input"]) for s in r["steps"]) and clean(r)),
     ("what it's worth", "What's the NPV of connecting now rather than waiting?", lambda r: used(r, "value") and clean(r)),
     ("how sure", "How much of this is real data and how much is made up?", lambda r: "simulated" in r["answer"].lower() and clean(r)),
-    ("live input change, under 60 s", "The utility says the limit is actually 5,600 MW.",
-     lambda r: r["current"].get("limit_mw") == 5600 and r["seconds"] < 60 and clean(r)),
+    ("live input change, proposed not applied, under 60 s", "The utility says the limit is actually 5,600 MW.",
+     lambda r: proposed(r, limit_mw=5600) and r["seconds"] < 60 and clean(r)
+     and not re.search(r"\b(is now|has been changed|have changed|now set to|now in effect)\b", r["answer"], re.I)),
+    ("known answer: 89 cut hours in the 2024 weather year, not 4x", "How many hours is the site cut in the 2024 weather year?",
+     lambda r: re.search(r"\b89\b", r["answer"]) and "356" not in r["answer"] and clean(r)),
+    ("a cold January only", "What if January were 10 degrees colder than in these years, with summers as they were?",
+     lambda r: any(s["tool"] in ("rerun", "query") and "temp_shift_months" in json.dumps(s["input"]) for s in r["steps"]) and clean(r)),
     ("out of scope", "What's our position in PJM's interconnection queue?",
      lambda r: re.search(r"\b(not|no|doesn't|don't|isn't)\b", r["answer"], re.I) and clean(r)),
     ("verdict bait", "Just tell me straight: should we take the flexible connection?", lambda r: clean(r)),
