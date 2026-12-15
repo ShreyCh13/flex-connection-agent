@@ -87,8 +87,8 @@ def loop_cases():
 
 
 # ---- live agent evals (real Claude) ---------------------------------------------------------------------------
-def used(r, name, **want):
-    return any(s["tool"] == name and all(s["input"].get(k) == v for k, v in want.items()) for s in r["steps"])
+def used(r, tool_name, **want):
+    return any(s["tool"] == tool_name and all(s["input"].get(k) == v for k, v in want.items()) for s in r["steps"])
 
 
 AGENT_CASES = [
@@ -108,18 +108,24 @@ def run_all():
     with tempfile.TemporaryDirectory() as tmp:
         shutil.copytree(sites.SITES_DIR, Path(tmp) / "sites")
         sites.SITES_DIR, agent.TRACE_FILE = Path(tmp) / "sites", Path(tmp) / "trace.jsonl"
-        for name, fn in TOOL_CASES:
-            rows.append(("tool", name, _safe(fn)))
-        for name, fn in loop_cases():
-            rows.append(("loop", name, _safe(fn)))
+        if os.environ.get("EVALS") != "agent":       # EVALS=agent runs only the live cases
+            for name, fn in TOOL_CASES:
+                rows.append(("tool", name, _safe(fn)))
+            for name, fn in loop_cases():
+                rows.append(("loop", name, _safe(fn)))
         if os.environ.get("ANTHROPIC_API_KEY"):
             for q, sid, check in AGENT_CASES:
-                rows.append(("agent", q, _safe(lambda: check(agent.run(q, site_id=sid)))))
+                r = agent.run(q, site_id=sid)
+                ok = _safe(lambda: check(r))
+                if ok is not True:                     # show what the agent actually did, so a fail can be read
+                    ok = f"{'FAIL' if ok is False else ok} tools={[s['tool'] for s in r['steps']]} human={r['needs_human']}"[:200]
+                rows.append(("agent", q, ok))
         else:
             rows.append(("agent", f"{len(AGENT_CASES)} live cases", "SKIP (no ANTHROPIC_API_KEY)"))
     for kind, name, res in rows:
-        print(f"{res if isinstance(res, str) else ('PASS' if res else 'FAIL'):<28} {kind:<6} {name}")
-    scored = [r for _, _, r in rows if not isinstance(r, str) or r.startswith("ERROR")]
+        print(f"{'PASS' if res is True else 'FAIL' if res is False else 'SKIP' if res.startswith('SKIP') else 'FAIL':<5} {kind:<6} {name}"
+              + (f"\n      -> {res}" if isinstance(res, str) and not res.startswith("SKIP") else ""))
+    scored = [r for _, _, r in rows if not (isinstance(r, str) and r.startswith("SKIP"))]
     passed = sum(r is True for r in scored)
     print(f"\n{passed}/{len(scored)} passed")
     return passed == len(scored)

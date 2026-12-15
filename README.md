@@ -62,7 +62,7 @@ one adapter (see [Data](#data)).
 | Guardrails | `inputs.validate`, `agent.ungrounded` | Inputs checked against allowed ranges. Metric cards must match a tool result. Turn limit. `needs_human` when out of scope |
 | Output | `submit_answer` | answer, up to 4 metric cards, up to 2 charts (chosen from 7 types), inputs changed, follow-up, confidence, needs_human |
 | Tracing | `traces/agent_trace.jsonl` | Every question, tool call (input, time, error) and answer |
-| Evals | `evals.py` | 17 tool evals and 6 loop evals offline (23/23 pass); 6 live agent evals with an API key |
+| Evals | `evals.py` | 17 tool evals and 6 loop evals offline (23/23 pass); 6 live agent evals with an API key (6/6 on the last run; a failing case prints the tools the agent called). `EVALS=agent` runs only the live cases |
 
 ### Inputs and defaults
 
