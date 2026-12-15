@@ -2,13 +2,13 @@
 table.py - the connected hourly table that every answer comes from.
 
 One row = one case x one hour. A case is a real weather year (2022-2025) replayed as one year of the 4-year wait.
-Everything in a row lines up on the same date and hour of that year: the zone's load, the temperature, the day's
-power and gas prices, what homes could turn down, and what the site would have to do.
+Everything in a row lines up on the same date and hour of that year:
+    temperature -> zone load -> home load by device -> what homes can turn down -> what the site must do -> $
 
 Two layers:
-  base   slow, built once per zone and cached: load, temperature, prices; each column tagged real / modeled /
-         simulated, and every filled gap flagged.
-  run    fast, per set of assumptions: the limit, MW over it, homes, what's left, backup, pausing, $ (engine.run_year).
+  base   slow, built once per zone and cached: real load, temperature, prices; the fitted weather model (homes.py).
+  run    fast, per set of assumptions: temperature shift, growth, home load and flexibility, the limit, cuts, homes,
+         backup, pausing, $ (engine.run_year). Changing any assumption reruns only this layer (well under a second).
 
 Time: hour-ending EST, hour 1 = 00:00-01:00. Feb 29 is dropped, so every case has 365 x 24 hours.
 """
@@ -19,25 +19,32 @@ import duckdb
 import numpy as np
 import pandas as pd
 
-from . import data, engine
+from . import data, engine, homes
 
 WEATHER_FILE = data.ROOT / "data" / "weather_hourly.parquet"
 PRICE_FILE = data.ROOT / "data" / "prices_daily.parquet"
 ZONE = "PJM-PEP"                       # the zone this build covers (Pepco: DC / Maryland)
 
-# The case's inputs, as editable assumptions. Nothing here is a judgment: just the numbers the brief gives.
+# The case's inputs plus the levers a developer pushes on. Nothing here is a judgment, just numbers.
 DEFAULTS = {
-    "dc_mw": 200,              # flat load around the clock
-    "headroom_mw": 350,        # zone limit = 2025 peak - this
-    "limit_mw": None,          # set to override the rule above
+    "dc_mw": 200,                  # flat load around the clock
+    "headroom_mw": 350,            # zone limit = 2025 peak - this
+    "limit_mw": None,              # set to override the rule above
     "wait_years": 4,
-    "home_cap_mw": 70,         # most homes can turn down at their best hour
+    "growth_pct": 0.0,             # zone load growth per year of the wait (a forecast path; 0 = flat)
+    "temp_shift_f": 0.0,           # every hour hotter (+) or colder (-) than the real year, in F
+    "home_cap_mw": 70,             # home program size: MW it can turn down at its best hour in the real years
     "home_hours_per_day": 4,
-    "home_cost": 150,          # $/MWh turned down
-    "backup_cost": 250,        # $/MWh onsite backup
-    "backup_mw": None,         # default: the whole site
-    "pause_cost": 600,         # $/MWh of lost margin; also the margin lost by waiting
-    "growth_pct": 0.0,         # zone load growth per year of the wait
+    "res_share_pct": round(100 * homes.RES_SHARE["share"], 1),   # homes' share of zone load (EIA-861)
+    "hvac_turn_down_pct": 100 * homes.TURN_DOWN["hvac"],
+    "wh_turn_down_pct": 100 * homes.TURN_DOWN["wh"],
+    "ev_turn_down_pct": 100 * homes.TURN_DOWN["ev"],
+    "home_cost": 150,              # $/MWh turned down
+    "backup_cost": 250,            # $/MWh onsite backup (used as given unless gas_usd_mmbtu is set)
+    "gas_usd_mmbtu": None,         # set to price backup off gas: heat rate x gas + the non-fuel part
+    "backup_heat_rate": 10.0,      # MMBtu of gas per MWh of backup
+    "backup_mw": None,             # default: the whole site
+    "pause_cost": 600,             # $/MWh of lost margin; also the margin lost by waiting
 }
 
 # What each column is and where it comes from. The agent reads this through describe().
@@ -46,20 +53,26 @@ COLUMNS = {
     "wait_year": ("", "year of the wait (1..wait_years); only differs from year 1 when growth_pct is not 0"),
     "date": ("", "calendar date in the weather year"),
     "month": ("", "1-12"), "hour": ("", "hour ending, EST, 1-24"), "weekday": ("", "0 = Monday"),
-    "zone_mw_actual": ("real", "EIA-930 hourly zone demand as reported that year (MW)"),
-    "zone_mw": ("real shape, rescaled", "that year's hourly shape rescaled to 2025 total energy, plus growth (MW)"),
-    "load_filled": ("flag", "true where EIA had no value and the hour was interpolated"),
-    "temp_f": ("real", "air temperature at the zone's airport station (F); NOAA where it has a reading"),
+    "temp_f": ("real", "air temperature at the zone's airport station (F), plus temp_shift_f; NOAA where it has a reading"),
     "temp_source": ("flag", "NOAA (observed) or ERA5 (modeled reanalysis, used where NOAA has no reading)"),
+    "zone_mw_actual": ("real", "EIA-930 hourly zone demand as reported that year (MW)"),
+    "zone_mw": ("real shape, rescaled", "that year's hourly load rescaled to 2025 total energy, plus the modeled effect "
+                "of temp_shift_f, plus growth (MW)"),
+    "load_filled": ("flag", "true where EIA had no value and the hour was interpolated"),
+    "weather_mw": ("modeled", "part of zone load driven by temperature (cooling + heating), from the fitted weather model"),
+    "home_mw": ("modeled", "all home load: residential share of zone load"),
+    "home_hvac_mw": ("modeled", "home heating and cooling"), "home_wh_mw": ("modeled", "home water heaters"),
+    "home_ev_mw": ("modeled", "home EV charging"), "home_other_mw": ("modeled", "other home load (not flexible here)"),
+    "hvac_avail_mw": ("simulated", "MW of home HVAC the program could turn down"),
+    "wh_avail_mw": ("simulated", "MW of water heaters the program could turn down"),
+    "ev_avail_mw": ("simulated", "MW of EV charging the program could turn down"),
+    "homes_avail_mw": ("simulated", "total MW homes could turn down this hour"),
     "power_usd_mwh": ("real, daily", "PJM West hub real-time on-peak price for the day ($/MWh, EIA/ICE)"),
     "gas_usd_mmbtu": ("real, daily", "Henry Hub spot gas price for the day ($/MMBtu, EIA)"),
     "price_filled": ("flag", "true on days with no trading (weekends, holidays): nearest trading day's price used"),
     "limit_mw": ("assumption", "zone limit (MW)"),
     "over_mw": ("calc", "zone + data center - limit, when positive (MW)"),
     "cut_mw": ("calc", "MW the site must cut: over_mw, at most the site's own load"),
-    "homes_avail_mw": ("simulated", "MW enrolled homes could turn down this hour (HVAC + EV + water heaters)"),
-    "hvac_avail_mw": ("simulated", "of which HVAC"), "ev_avail_mw": ("simulated", "of which EV chargers"),
-    "wh_avail_mw": ("simulated", "of which water heaters"),
     "homes_called_mw": ("calc", "MW of homes called (up to home_hours_per_day hours a day, the hours that save most)"),
     "homes_cover_mw": ("calc", "MW of the cut the homes take off the data center"),
     "left_mw": ("calc", "MW the data center still has to cover after homes"),
@@ -74,11 +87,17 @@ SOURCES = {
     "zone load": "REAL - EIA-930 hourly demand by sub-region, 2022-2025",
     "temperature": "REAL - NOAA Integrated Surface Database, Washington Reagan National (DCA); ERA5 reanalysis "
                    "(MODELED, via Open-Meteo) fills hours NOAA has not published (Sep-Dec 2025)",
+    "weather model": "MODELED - least-squares fit of zone load on temperature (cooling above 68F, heating below 55F, "
+                     "by hour of day); used to split out weather-driven load and to apply temp_shift_f",
+    "homes' share": f"REAL - {homes.RES_SHARE['source']}: residential {homes.RES_SHARE['share']:.1%} of sales",
+    "home load by device": "MODELED - HVAC = homes' share of weather-driven load; water heaters ~13% and EV charging "
+                           "~2% of home energy on typical daily shapes; the rest is other home load",
+    "home flexibility": "SIMULATED - device load x turn-down depth (HVAC 30%, water heaters and EVs 100%) x enrollment, "
+                        "enrollment sized so the best hour in the real years = home_cap_mw. A real program's data "
+                        "replaces this.",
     "power price": "REAL, DAILY - PJM West hub real-time on-peak, EIA wholesale market data (ICE). Not hourly, not the "
                    "Pepco zone itself: context on which days cuts land on",
     "gas price": "REAL, DAILY - Henry Hub spot, EIA",
-    "home flexibility": "SIMULATED - HVAC, EV chargers and water heaters by month x hour, peak ~70 MW "
-                        "(scripts/make_sample_home_flex.py states the assumptions). Real enrollment data replaces this.",
     "limit, cuts, homes, backup, pause, $": "CALCULATED from the above and the assumptions",
 }
 
@@ -118,6 +137,11 @@ def base(zone=ZONE):
     return pd.concat(out, ignore_index=True)
 
 
+@lru_cache(maxsize=4)
+def weather_model(zone=ZONE):
+    return homes.fit(base(zone))
+
+
 def data_gaps(zone=ZONE):
     """Per weather year: how many hours of each source were filled, and how."""
     b = base(zone)
@@ -137,7 +161,20 @@ def assumptions(**changes):
         a["limit_mw"] = round(data.zone_peak(ZONE) - a["headroom_mw"])
     if a["backup_mw"] is None:
         a["backup_mw"] = a["dc_mw"]
+    if a["gas_usd_mmbtu"] is not None:            # backup priced off gas; the non-fuel part keeps $250 at 2025 gas
+        a["backup_cost"] = round(a["backup_heat_rate"] * a["gas_usd_mmbtu"] + backup_non_fuel(a), 2)
     return a
+
+
+def backup_non_fuel(a):
+    """Non-fuel part of backup $/MWh: the case's $250 minus fuel at 2025's average Henry Hub price."""
+    return DEFAULTS["backup_cost"] - a["backup_heat_rate"] * gas_2025_avg()
+
+
+@lru_cache(maxsize=1)
+def gas_2025_avg():
+    px = pd.read_parquet(PRICE_FILE)
+    return round(float(px[pd.to_datetime(px.date).dt.year == 2025].gas_usd_mmbtu.mean()), 2)
 
 
 def _engine_params(a):
@@ -146,23 +183,41 @@ def _engine_params(a):
             "pause_cost": a["pause_cost"], "fcst_mape_pct": 0.0, "permit_hours": None}
 
 
+def _devices(b, model, a, shift):
+    """Home load by device at a temperature shift, with this run's shares and turn-down depths."""
+    wx_shift = homes.weather_mw(b, model, shift)
+    zone = b.zone_mw_2025.values + wx_shift - homes.weather_mw(b, model, 0.0)
+    return zone, wx_shift, homes.home_load(b, wx_shift, zone, a["res_share_pct"] / 100)
+
+
 @lru_cache(maxsize=32)
 def _run(key):
     a = json.loads(key)
     b = base(ZONE)
+    model = weather_model(ZONE)
     p = _engine_params(a)
-    flex = data.home_flex(a["home_cap_mw"])
+    _, _, dev0 = _devices(b, model, a, 0.0)                     # enrollment is sized on the real years
+    depth = {d: a[f"{d}_turn_down_pct"] / 100 for d in ("hvac", "wh", "ev")}
+    enrollment = homes.enrollment_for(dev0, a["home_cap_mw"], depth)
+    zone_all, wx_all, dev = _devices(b, model, a, a["temp_shift_f"])
+    avail = homes.flexible(dev, enrollment, depth)
     frames = []
     for wy in data.YEARS:
-        rows = b[b.weather_year == wy]
+        m = (b.weather_year == wy).values
+        rows = b[m]
+        flex = {d: avail[d][m].reshape(365, 24) for d in avail}
         for k in range(1, int(a["wait_years"]) + 1):
-            zone = rows.zone_mw_2025.values.reshape(365, 24) * (1 + a["growth_pct"] / 100) ** (k - 1)
-            r = engine.run_year(zone, zone, p, flex)        # homes chosen on the day's load (perfect forecast)
+            zone = zone_all[m].reshape(365, 24) * (1 + a["growth_pct"] / 100) ** (k - 1)
+            r = engine.run_year(zone, zone, p, flex)        # homes chosen on the day's load (perfect foresight)
             f = rows.drop(columns="zone_mw_2025").assign(wait_year=k, zone_mw=zone.ravel())
+            f["temp_f"] = (rows.temp_f + a["temp_shift_f"]).round(1)
+            f["weather_mw"] = wx_all[m]
+            f["home_hvac_mw"], f["home_wh_mw"], f["home_ev_mw"], f["home_other_mw"] = (dev[d][m] for d in ("hvac", "wh", "ev", "other"))
+            f["home_mw"] = f.home_hvac_mw + f.home_wh_mw + f.home_ev_mw + f.home_other_mw
+            f["hvac_avail_mw"], f["wh_avail_mw"], f["ev_avail_mw"] = (avail[d][m] for d in ("hvac", "wh", "ev"))
+            f["homes_avail_mw"] = f.hvac_avail_mw + f.wh_avail_mw + f.ev_avail_mw
             f["limit_mw"] = a["limit_mw"]
             f["over_mw"], f["cut_mw"] = r["over"].ravel(), r["cut"].ravel()
-            f["hvac_avail_mw"], f["ev_avail_mw"], f["wh_avail_mw"] = (flex[d].ravel() for d in data.DEVICES)
-            f["homes_avail_mw"] = f.hvac_avail_mw + f.ev_avail_mw + f.wh_avail_mw
             f["homes_called_mw"], f["homes_cover_mw"] = r["homes"].ravel(), r["homes_useful"].ravel()
             f["left_mw"], f["backup_mw"], f["pause_mw"] = r["left"].ravel(), r["backup"].ravel(), r["pause"].ravel()
             f["dc_grid_mw"] = a["dc_mw"] - f.left_mw
@@ -173,7 +228,9 @@ def _run(key):
             if a["growth_pct"] == 0:                        # every year of the wait is the same; compute once
                 frames += [f.assign(wait_year=j) for j in range(2, int(a["wait_years"]) + 1)]
                 break
-    return pd.concat(frames, ignore_index=True)[list(COLUMNS)]
+    out = pd.concat(frames, ignore_index=True)[list(COLUMNS)]
+    out.attrs["enrollment_pct"] = round(100 * enrollment, 2)
+    return out
 
 
 def hours(a=None):

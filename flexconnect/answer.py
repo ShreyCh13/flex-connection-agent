@@ -4,6 +4,9 @@ answer.py - the agent's tools over the hourly table. Each returns a small dict; 
   describe()             what is in the table: cases, columns, sources (real / modeled / simulated), gaps, assumptions
   query(sql)             any read-only SELECT over the table `hours`: what happened, why, compare, how sure
   one_minute_answer()    the case's question, answered the same way every time, for every case and as a range
+  rerun(changes)         any "what if": the one-minute numbers before and after a change to the assumptions
+
+Every tool takes `changes` (assumption -> value), so any question can be asked of a changed world too.
 
 No verdicts: the answer lays out the numbers for each case; the developer judges.
 """
@@ -18,8 +21,9 @@ def _r(x, d=0):
     return round(float(x), d) if d else int(round(float(x)))
 
 
-def describe():
-    a = table.assumptions()
+def describe(changes=None):
+    a = table.assumptions(**(changes or {}))
+    model = table.weather_model()
     return {
         "zone": f"{table.ZONE}: {data.ZONE_NAMES.get(table.ZONE, table.ZONE)}",
         "cases": {"weather_years": list(data.YEARS), "wait_years": a["wait_years"],
@@ -30,12 +34,22 @@ def describe():
         "sources": table.SOURCES,
         "gaps_by_weather_year": table.data_gaps(),
         "assumptions": a,
+        "assumption_notes": {
+            "growth_pct": "zone load growth per year of the wait; year 1 is unchanged",
+            "temp_shift_f": "every hour of every weather year this many F hotter (+) or colder (-); moves zone load "
+                            "and home HVAC through the fitted weather model",
+            "home_cap_mw": "home program size at its best hour in the real years; enrollment is sized to it",
+            "gas_usd_mmbtu": f"when set, backup $/MWh = backup_heat_rate x gas + {round(table.backup_non_fuel(a), 2)} "
+                             f"non-fuel (that keeps $250 at 2025's average Henry Hub of ${table.gas_2025_avg()})",
+        },
+        "weather_model_fit": {"r2": round(model["r2"], 3), "mean_abs_error_mw": _r(model["mae_mw"])},
+        "home_enrollment_pct": table.hours(a).attrs["enrollment_pct"],
         "zone_peak_2025_mw": _r(data.zone_peak(table.ZONE)),
     }
 
 
-def query(sql):
-    df, cut = table.sql(sql)
+def query(sql, changes=None):
+    df, cut = table.sql(sql, table.assumptions(**(changes or {})))
     num = df.select_dtypes("number").columns
     df[num] = df[num].round(2)
     out = {"rows": df.head(200).astype({c: str for c in df.columns if c not in num}).to_dict("records"), "row_count": len(df)}
@@ -77,9 +91,9 @@ def _case(f, a):
     }
 
 
-def one_minute_answer():
+def one_minute_answer(changes=None):
     """The case's question for every weather year (one year of the wait each), the range across them, and waiting."""
-    a = table.assumptions()
+    a = table.assumptions(**(changes or {}))
     h = table.hours(a)
     y1 = h[h.wait_year == 1]
     cases = {int(y): _case(f, a) for y, f in y1.groupby("weather_year")}
@@ -91,6 +105,8 @@ def one_minute_answer():
                     "and the cost against waiting",
         "assumptions": a,
         "per_weather_year": cases,
+        "wait_total_usd": {"flexible_by_weather_year": {y: _r(h[h.weather_year == y][["cost_homes", "cost_backup", "cost_pause"]].sum().sum())
+                                                       for y in cases}},
         "range_across_weather_years": {"cut_hours": rng("cuts.hours"), "cut_mwh": rng("cuts.mwh"),
                                        "homes_mwh_covered": rng("homes.mwh_covered"), "left_mwh": rng("left_for_data_center.mwh"),
                                        "flexible_cost_per_year_usd": [min(per_year.values()), max(per_year.values())]},
@@ -101,9 +117,9 @@ def one_minute_answer():
             "how": f"waiting = {a['dc_mw']} MW x 8,760 h x ${a['pause_cost']}/MWh margin per year; flexible = homes + "
                    f"backup + pausing, each weather year repeated for {a['wait_years']} years",
         },
-        "data": "Zone load, temperature and prices are REAL (EIA-930, NOAA, EIA daily prices); home flexibility is "
-                "SIMULATED; cuts and costs are CALCULATED. Each case is one real weather year, not a forecast of which "
-                f"year comes next. Gaps filled: {table.data_gaps()}",
+        "data": "Zone load, temperature, prices and the homes' share are REAL (EIA-930, NOAA, EIA); home load by "
+                "device is MODELED; home flexibility is SIMULATED; cuts and costs are CALCULATED. Each case is one real "
+                f"weather year, not a forecast of which year comes next. Gaps filled: {table.data_gaps()}",
     }
 
 
@@ -111,3 +127,32 @@ def _get(d, path):
     for k in path.split("."):
         d = d[k]
     return d
+
+
+SUMMARY = [("cut_hours", "cuts.hours"), ("cut_mwh", "cuts.mwh"), ("cut_days", "cuts.days"),
+           ("homes_mwh_covered", "homes.mwh_covered"), ("left_mwh", "left_for_data_center.mwh"),
+           ("left_hours", "left_for_data_center.hours"),
+           ("cost_per_year_usd", "cheapest_total_usd.with_backup_capacity_limit")]
+
+
+def rerun(changes, base_changes=None):
+    """A what-if: the one-minute numbers per weather year before (base) and after the change, and what moved."""
+    was = one_minute_answer(base_changes)
+    now = one_minute_answer({**(base_changes or {}), **changes})
+    rows = {}
+    for y in now["per_weather_year"]:
+        rows[y] = {}
+        for name, path in SUMMARY:
+            w, n = _get(was["per_weather_year"][y], path), _get(now["per_weather_year"][y], path)
+            rows[y][name] = {"was": w, "now": n, "change": n - w}
+    a_was, a_now = was["assumptions"], now["assumptions"]
+    return {
+        "changed_assumptions": {k: {"was": a_was[k], "now": a_now[k]} for k in a_now if a_now[k] != a_was[k]},
+        "per_weather_year": rows,
+        "over_the_wait_usd": {"was": was["wait_total_usd"], "now": now["wait_total_usd"]},
+        "now_when": {y: {"cut_mwh_by_month": c["cuts"]["mwh_by_month"], "hours_of_day": c["cuts"]["hours_of_day"]}
+                     for y, c in now["per_weather_year"].items()},
+        "against_waiting_now": now["against_waiting"],
+        "note": "Only the changed assumptions differ; everything else, including the zone limit, is held. "
+                "Use query with the same changes for anything else about the changed case.",
+    }
