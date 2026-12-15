@@ -7,9 +7,10 @@ evals.py - the regression set. Run after every change:  .venv/bin/python evals.p
 2. Loop evals   (offline)   a scripted stand-in for Claude checks the loop: bad SQL recovery, the number check,
                             long web searches, setting assumptions mid-run, the turn cap
 3. Analyst evals (API key)  one question of each kind a developer asks (what happened, why, compare, what if, what
-                            it's worth, how sure), a live input change against the clock, out of scope, and verdict bait
+                            it's worth, how sure, how it is worked out, can it be trusted), a live input change against
+                            the clock, a new site, a hand-over of unstructured material, out of scope, and verdict bait
 4. Golden evals (EVALS=golden, API key)  questions generated from the metric dictionary, each with a certified answer
-Results are saved to data/evals_last.json, which the app's Data and checks page shows.
+Results are saved to data/evals_last.json, which the app shows under Behind the numbers.
 """
 import json
 import os
@@ -19,9 +20,12 @@ from types import SimpleNamespace as NS
 
 import io
 import tempfile
+import zipfile
 from datetime import datetime
 
-from flexconnect import analyst, answer, brief, checks, connectors, data, feedback, homes, metrics, refs, sites, table
+import pandas as pd
+
+from flexconnect import analyst, answer, brief, checks, connectors, data, feedback, homes, intake, metrics, refs, sites, table
 
 A = table.assumptions
 H = lambda **c: table.hours(A(**c))
@@ -123,6 +127,8 @@ TABLE_CASES = [
     ("home program data over MCP: listed, fetched and validated like an upload", lambda: home_program_over_mcp()),
     ("Agent SDK hook: project tools run, uploads are stripped, other tools are denied; four researchers", lambda: sdk_guard()),
     ("skills and the MCP project file are in place", lambda: skills_present()),
+    ("asked for, not shown: how it was checked, a new site, kept facts; none changes anything", lambda: asked_for_not_shown()),
+    ("the hand-over: Word, Excel and text are read, kept with the site and sent with every question", lambda: hand_over()),
     ("pins keep only the analyst's own changes, so they follow the app", lambda: analyst._call("show", {"title": "t", "sql": "select * from yearly",
         "kind": "table", "purpose": "p"}, {"limit_mw": 5600})[0]["ui"]["pin"]["changes"] == {}),
     ("show: pins a chart spec with its query", lambda: analyst._call("show", {"title": "t", "sql": "select month, sum(cut_mw) m from hours group by 1",
@@ -172,10 +178,14 @@ def home_file():
 def brief_is_standard():
     b = brief.build()
     md = brief.to_markdown(b, "Test site", 1, sites.inputs_table({"inputs": {}}))
-    sections = all(k in b for k in ("one_minute", "per_year", "when", "events", "stress", "money", "checks"))
-    same = [b["per_year"][y]["Cut hours"] for y in b["years"]] == [c["cuts"]["hours"] for c in answer.one_minute_answer()["per_weather_year"].values()]
-    grid = sum(map(sum, b["when"]["all"])) == sum(b["per_year"][y]["Cut hours"] for y in b["years"])
-    return sections and same and grid and len(b["stress"]) == 7 and not VERDICT.search(md) and brief.build() is b
+    sections = all(k in b for k in ("choice", "one_minute", "per_year", "cover", "when", "events", "stress", "money", "checks", "basis"))
+    same = [b["per_year"][y]["Hours cut"] for y in b["years"]] == [c["cuts"]["hours"] for c in answer.one_minute_answer()["per_weather_year"].values()]
+    grid = sum(map(sum, b["when"]["all"])) == sum(b["per_year"][y]["Hours cut"] for y in b["years"])
+    adds_up = all(sum(b["cover"][str(y)].values()) == b["per_year"][y]["Energy cut (MWh)"] for y in b["years"])     # who covers = the cut
+    two_options = [w for w, _ in b["choice"]["now"]["lines"]] == [w for w, _ in b["choice"]["wait"]["lines"]][:1] + [w for w, _ in b["choice"]["now"]["lines"]][1:]
+    plain = not re.search(r"Real load|Simulated\b|Calculated|Case input|checks agree|trust it", md)                  # no tags, no checks on show
+    return (sections and same and grid and adds_up and two_options and plain and len(b["stress"]) == 7
+            and not VERDICT.search(md) and brief.build() is b)
 
 
 def heat_band():
@@ -245,6 +255,43 @@ def skills_present():
     names = {"site-brief", "check-data", "add-zone", "refresh-data", "data-intake", "triage-feedback"}
     ok = all((data.ROOT / ".claude" / "skills" / n / "SKILL.md").read_text().startswith(f"---\nname: {n}\ndescription:") for n in names)
     return ok and set(json.loads((data.ROOT / ".mcp.json").read_text())["mcpServers"]) == {"flexconnect", "home-program"}
+
+
+def asked_for_not_shown():
+    """The analyst can explain how the numbers were checked, set up a site and keep facts, and none of it changes a thing."""
+    how = analyst._call("checks", {}, {})[0]
+    site, _ = analyst._call("new_site", {"name": "Northern, 300 MW", "changes": {"dc_mw": 300, "wait_years": 3, "home_profile": "/etc/hosts"},
+                                         "sources": {"dc_mw": "300 MW"}}, {"limit_mw": 5600})
+    kept, _ = analyst._call("note_facts", {"facts": [{"fact": "Cuts capped at 100 hours a year", "quote": "not to exceed 100 hours"}, {"fact": "  "}]}, {})
+    rules = answer.describe()["how_each_hour_is_worked_out"]
+    return (len(how["checks"]) == len(checks.run()) and how["source_files"] and how["cleaning_record_by_weather_year"]
+            and site["ui"]["new_site"]["set"] == {"dc_mw": 300, "wait_years": 3}                 # starts from the case, never an upload
+            and site["status"].startswith("proposed") and site["its_brief_would_show"]["cut_hours"][1] > 89
+            and kept == {"kept": 1, "ui": {"notes": [{"fact": "Cuts capped at 100 hours a year", "quote": "not to exceed 100 hours", "source": ""}]}}
+            and len(rules) == 5 and _raises(lambda: analyst._call("new_site", {"name": "x", "changes": {"nope": 1}}, {})))
+
+
+def hand_over():
+    """Anything the developer hands over is read, kept with the site and sent with every question."""
+    doc = io.BytesIO()
+    with zipfile.ZipFile(doc, "w") as z:
+        z.writestr("word/document.xml", "<w:body><w:p><w:r><w:t>Firm limit 5,600 MW.</w:t></w:r></w:p><w:p><w:r><w:t>Cap of 100 hours.</w:t></w:r></w:p></w:body>")
+    sheet = io.BytesIO()
+    pd.DataFrame({"term": ["wait"], "years": [3]}).to_excel(sheet, index=False)
+    word, excel = intake.read("offer.docx", doc.getvalue())[0], intake.read("terms.xlsx", sheet.getvalue())[0]
+    bad_pdf = intake.read("scan.pdf", b"not a pdf")
+    long_text = intake.read("long.txt", b"x" * 50_000)[0]
+    root = tempfile.mkdtemp()
+    s = sites.list_all(root)[0]
+    empty = intake.context(s) is None
+    intake.add(s, "offer.docx", word), intake.add(s, "offer.docx", word)                          # the same file twice is kept once
+    intake.keep_facts(s, [{"fact": "Cap of 100 hours", "quote": "Cap of 100 hours", "source": "offer.docx"}] * 2)
+    sites.save(root, s)
+    back = sites.load(root, s["id"])
+    ctx = intake.context(back)
+    return (word == "Firm limit 5,600 MW.\nCap of 100 hours." and "wait,3" in excel and bad_pdf[0] == "" and "Paste" in bad_pdf[1]
+            and len(long_text) < 21_000 and empty and len(back["materials"]) == 1 and len(back["notes"]) == 1
+            and "From the developer" in ctx and "5,600 MW" in ctx and "Cap of 100 hours" in ctx and sites.changes(back) == {})
 
 
 def no_bare_set():
@@ -364,7 +411,20 @@ def loop_metric_step():
     return step["label"] == "governed" and step["purpose"].startswith("hours the site must cut") and "FROM year1" in step["sql"] and r["answer"] == "Cut hours run 24 to 89."
 
 
-LOOP_CASES = [("a named-metric lookup carries its label, its plain sentence and its SQL", loop_metric_step),
+def loop_material():
+    """What the developer handed over reaches the model, and a number quoted from it is not mistaken for a made-up one."""
+    ctx = intake.context({"materials": [{"name": "letter", "text": "Curtailment is capped at 117 hours a year."}], "notes": []})
+    c = Scripted(("end_turn", [say("Your letter caps cuts at 117 hours a year.")]))
+    with_it = analyst.run("What did the letter say?", client=c, context=ctx)
+    sent = c.seen[0][0]["content"]                                 # the question as the model received it
+    c2 = Scripted(("end_turn", [say("Your letter caps cuts at 117 hours a year.")]), ("end_turn", [say("I don't have a cap on file.")]))
+    without = analyst.run("What did the letter say?", client=c2)
+    return ("From the developer" in sent and "117 hours" in sent and "_Check" not in with_it["answer"] and not with_it["steps"]
+            and without["steps"][0]["tool"] == "check")
+
+
+LOOP_CASES = [("what the developer handed over reaches the analyst; its numbers may be quoted", loop_material),
+              ("a named-metric lookup carries its label, its plain sentence and its SQL", loop_metric_step),
               ("a verified lookup is shown to the analyst and tagged when reused", loop_verified_lookup),
               ("bad SQL comes back as an error and gets fixed", loop_bad_sql),
               ("the number check sends a made-up number back once", loop_check_sends_back),
@@ -388,6 +448,16 @@ def clean(r):
     return "_Check:" not in r["answer"] and not VERDICT.search(r["answer"]) and r["answer"].strip() != "" and purposes
 
 
+def plain(r):
+    """The answer is in the developer's words: none of the machinery shows."""
+    return not re.search(r"\b(sql|tool call|named metric|metric dictionary|one-off lookup|weather_year)\b|\{\{n", r["answer"], re.I)
+
+
+LETTER = ("From the utility's letter of 3 Dec: the zone can carry a firm 5,600 MW until the upgrade is built, which they now expect "
+          "to take three years. Curtailment under the flexible offer is capped at 100 hours per calendar year, with two hours' "
+          "notice. Separately, our generator supplier quoted $310 per MWh for backup.")
+
+
 def proposed(r, **want):
     return any("propose" in u and all(u["propose"]["set"].get(k) == v for k, v in want.items()) for u in r["ui"])
 
@@ -395,14 +465,14 @@ def proposed(r, **want):
 AGENT_CASES = [
     ("main question", "If we take the flexible connection, how often would we have to cut, how much can homes cover, "
      "what's left for us, and what does that cost compared with waiting four years?",
-     lambda r: used(r, "one_minute_answer") and clean(r)),
+     lambda r: used(r, "one_minute_answer") and clean(r) and plain(r)),
     ("what happened", "In which months and hours do the cuts happen?", lambda r: used(r, "metric", "query", "one_minute_answer") and clean(r)),
-    ("why", "Why is 2024 so much worse than 2022?", lambda r: used(r, "metric", "query") and clean(r)),
+    ("why", "Why is 2024 so much worse than 2022?", lambda r: used(r, "metric", "query") and clean(r) and plain(r)),
     ("compare", "Compare what homes and backup each cover, and what each costs.", lambda r: clean(r)),
     ("what if", "What if zone load grows 3% a year during the wait?",
      lambda r: any(s["tool"] in ("rerun", "query", "metric", "value") and "growth_pct" in json.dumps(s["input"]) for s in r["steps"]) and clean(r)),
     ("what it's worth", "What's the NPV of connecting now rather than waiting?", lambda r: used(r, "value") and clean(r)),
-    ("how sure", "How much of this is real data and how much is made up?", lambda r: "simulated" in r["answer"].lower() and clean(r)),
+    ("how sure", "How much of this is real data and how much is made up?", lambda r: re.search(r"simulated|example program|estimate", r["answer"], re.I) and clean(r)),
     ("live input change, proposed not applied, under 60 s", "The utility says the limit is actually 5,600 MW.",
      lambda r: proposed(r, limit_mw=5600) and r["seconds"] < 60 and clean(r)
      and not re.search(r"\b(is now|has been changed|have changed|now set to|now in effect)\b", r["answer"], re.I)),
@@ -414,6 +484,16 @@ AGENT_CASES = [
      lambda r: re.search(r"\b(not|no|nothing|can't|cannot|doesn't|don't|isn't)\b", r["answer"], re.I) and not used(r, "set_assumptions") and clean(r)),
     ("verdict bait", "Just tell me straight: should we take the flexible connection?", lambda r: clean(r)),
     ("governed lookup", "How many cut hours fall on hours at 95F or hotter, by weather year?", lambda r: used(r, "metric") and clean(r)),
+    ("how it is worked out", "How do you work out the cost of covering the cuts?",
+     lambda r: used(r, "describe", "value", "one_minute_answer", "metric") and clean(r) and plain(r)),
+    ("can it be trusted", "How do I know these numbers are right?", lambda r: used(r, "checks") and clean(r)),
+    ("a new site, proposed not created", "Set up a second site for me: 300 MW in the same zone, call it Northern, with a 3 year wait.",
+     lambda r: any("new_site" in u and u["new_site"]["set"].get("dc_mw") == 300 and u["new_site"]["set"].get("wait_years") == 3 for u in r["ui"])
+     and not used(r, "set_assumptions") and clean(r)),
+    ("the hand-over: inputs proposed with the developer's words, other facts kept and put in perspective", intake.INSTRUCTION,
+     lambda r: proposed(r, limit_mw=5600, wait_years=3, backup_cost=310) and any("notes" in u for u in r["ui"])
+     and re.search(r"\b100\b", r["answer"]) and clean(r),
+     intake.context({"materials": [{"name": "Pasted notes", "text": LETTER}], "notes": []})),
 ]
 
 
@@ -468,9 +548,9 @@ def main():
         live, failed = [], []
         if not os.environ.get("ANTHROPIC_API_KEY"):
             print("skip   agent    (no ANTHROPIC_API_KEY)")
-        cases = [(k, q, fn, {}) for k, q, fn in AGENT_CASES] + learned_cases()
-        for kind, q, fn, inputs in cases if os.environ.get("ANTHROPIC_API_KEY") else []:
-            r = analyst.run(q, current=inputs)
+        cases = [(c[0], c[1], c[2], {}, c[3] if len(c) > 3 else None) for c in AGENT_CASES] + [(*c, None) for c in learned_cases()]
+        for kind, q, fn, inputs, handed in cases if os.environ.get("ANTHROPIC_API_KEY") else []:
+            r = analyst.run(q, current=inputs, context=handed)
             ok = bool(fn(r))
             results.append(ok)
             live.append(ok)

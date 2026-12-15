@@ -1,5 +1,7 @@
 """
-Data and checks - where every number comes from and how it is checked.
+Behind the numbers - for whoever wants to look: what each number means, where the data comes from, how it is checked.
+
+Nothing here is needed to read the brief. It is kept off the top menu and reached from a link at the foot of each page.
 """
 import json
 
@@ -9,63 +11,63 @@ import streamlit as st
 from flexconnect import checks, data, feedback, metrics, sites, table
 from views import common
 
-ICON = {"pass": ":material/check_circle:", "review": ":material/warning:", "fail": ":material/error:"}
+ICON = {"pass": ":material/check_circle:", "review": ":material/info:", "fail": ":material/error:"}
+WORD = {"pass": "agrees", "review": "worth knowing", "fail": "does not agree"}
 
 
 def render():
     s = common.site()
     main, side = st.columns([2, 1], gap="large")
     with main:
-        t_checks, t_sources, t_clean, t_metrics, t_tests, t_feedback = st.tabs(
-            ["Checks", "Sources", "Cleaning record", "Metric dictionary", "Tests", "Feedback"])
-        with t_checks:
-            results = checks.run(sites.changes(s) or None)
-            st.caption(f"{sum(c['status'] == 'pass' for c in results)} of {len(results)} agree. Each check compares a number with a second "
-                       "method or a second source, on every build. 'Review' means a reader should know about it, not that it is wrong.")
-            for c in results:
-                st.markdown(f"{ICON[c['status']]} **{c['name']}** · {c['status']}")
-                st.caption(f"{c['detail']}. How: {c['how']}.")
+        st.markdown("#### Behind the numbers")
+        st.caption("Nothing here is needed to read the brief. It is here for anyone who wants to see what a number means, where the "
+                   "data comes from and how it was checked.")
+        t_means, t_sources, t_checks, t_feedback = st.tabs(["What each number means", "Where the data comes from", "How it is checked", "Flagged answers"])
+        with t_means:
+            d = metrics.dictionary()
+            st.caption("Every figure the analyst can look up by name. Each has one definition, so the same question always gets the same number.")
+            st.dataframe(pd.DataFrame([{"Figure": k.replace("_", " "), "What it means": v["meaning"], "Unit": v["unit"], "Rests on": "; ".join(v["rests_on"])}
+                                       for k, v in d["metrics"].items()]), hide_index=True, width="stretch")
+            st.markdown("**Ways to break a figure down**")
+            st.dataframe(pd.DataFrame([{"By": k.replace("_", " "), "What it means": v["meaning"]} for k, v in d["dimensions"].items()]), hide_index=True, width="stretch")
         with t_sources:
-            st.caption("Every file the app reads. Real data is fetched once by the scripts in scripts/ and stored; nothing is fetched while you use the app.")
+            st.caption("Every file the app reads. The measured data was downloaded once and stored; nothing is fetched while you use the app.")
             st.dataframe(pd.DataFrame(table.manifest()).rename(columns=str.capitalize), hide_index=True, width="stretch")
             ref = checks.REFERENCE["pjm_summer_2025_peaks"]
-            st.caption(f"Checking source: [{ref['source']}]({ref['url']}). The zone is {ref['zone_is']}.")
-        with t_clean:
-            st.caption("What was done to the raw data before any analysis, per weather year. Filled values are flagged in the hourly table.")
+            st.caption(f"Used for cross-checking: [{ref['source']}]({ref['url']}). The zone is {ref['zone_is']}.")
+            st.markdown("**What was tidied in the raw data**")
             st.dataframe(pd.DataFrame(checks.cleaning_record()).rename(columns=lambda c: c.replace("_", " ").capitalize()), hide_index=True, width="stretch")
-            st.caption("Each year keeps its own hourly shape and is rescaled to 2025's total energy, so the weather years differ by weather, "
-                       "not by the size of the zone. Feb 29 is dropped so every year has 8,760 hours. Hours are hour-ending, Eastern standard time.")
-        with t_metrics:
-            d = metrics.dictionary()
-            st.caption("Every number the analyst can look up by name. Each is defined once (flexconnect/metrics.yml) and compiled to the same "
-                       "SQL every time. Anything outside this list is a one-off lookup and is labelled so.")
-            st.dataframe(pd.DataFrame([{"Metric": k, "Meaning": v["meaning"], "Unit": v["unit"], "Rests on": "; ".join(v["rests_on"])}
-                                       for k, v in d["metrics"].items()]), hide_index=True, width="stretch")
-            st.markdown("**Ways to break a metric down or filter it**")
-            st.dataframe(pd.DataFrame([{"Name": k, "Meaning": v["meaning"]} for k, v in d["dimensions"].items()]), hide_index=True, width="stretch")
-        with t_tests:
+            st.caption("Each year keeps its own hourly shape and is scaled to 2025's total, so the years differ by weather and not by the size "
+                       "of the zone. Feb 29 is dropped so every year has 8,760 hours. Times are Eastern standard time.")
+        with t_checks:
+            results = checks.run(sites.changes(s) or None)
+            st.caption(f"{sum(c['status'] == 'pass' for c in results)} of {len(results)} agree. Each one works a figure out a second way, or "
+                       "compares it with a second source, every time the app is built. \"Worth knowing\" marks a limit, not an error.")
+            for c in results:
+                st.markdown(f"{ICON[c['status']]} **{c['name']}** · {WORD[c['status']]}")
+                st.caption(f"{c['detail']}. How: {c['how']}.")
             last = data.ROOT / "data" / "evals_last.json"
             if last.exists():
-                runs = json.loads(last.read_text())
-                for mode, r in runs.items():
-                    st.markdown(f"**{mode.capitalize()} tests:** {r['passed']} of {r['total']} passed · run {r['at']}")
+                st.markdown("**Tests of the whole system**")
+                for mode, r in json.loads(last.read_text()).items():
+                    st.markdown(f"- {mode.capitalize()}: {r['passed']} of {r['total']} passed · last run {r['at']}")
                     for f in r.get("failed", []):
                         st.caption(f"Failed: {f}")
-            st.caption("Offline tests check the data, the metrics and the agent's loop without calling the model. Live tests ask the analyst "
-                       "real questions with known answers. Run them with `.venv/bin/python evals.py`.")
+                st.caption("Offline tests check the data, the figures and the analyst's rules without calling the AI. The others ask the "
+                           "analyst real questions with known answers.")
         with t_feedback:
-            st.caption("The learning loop. A thumbs-down on an answer lands here with its full trail. Turn it into a test and the "
-                       "analyst has to pass it from then on. A thumbs-up can keep a one-off lookup as verified.")
+            st.caption("A thumbs-down on an answer lands here with how it was worked out. Turn it into a test and the analyst has to "
+                       "pass it from then on.")
             items = feedback.queue(common.root())
             if not [i for i in items if i["status"] == "open"]:
-                st.caption("Nothing waiting for review.")
+                st.caption("Nothing waiting.")
             for item in items:
                 if item["status"] != "open":
                     continue
                 with st.container(border=True):
                     st.markdown(f"**{item['question'] or 'An answer'}** · {item['site']}")
                     st.caption(f"Flagged: {item['note']}")
-                    with st.expander("The answer and how it got there"):
+                    with st.expander("The answer and how it was worked out"):
                         st.markdown(item["answer"])
                         for step in item["steps"]:
                             st.markdown(f"- {common.step_line(step)}")
@@ -76,12 +78,12 @@ def render():
                         feedback.to_test(common.root(), item["id"], [must.strip()], [must_not.strip()])
                         st.rerun()
             learned = feedback.learned_tests(common.root())
-            st.markdown(f"**Tests learned from feedback ({len(learned)})**")
+            st.markdown(f"**Tests that came from flagged answers ({len(learned)})**")
             for t in learned:
                 st.markdown(f"- {t['question']} · must contain {t['must_contain'] or 'nothing fixed'}, must not contain {t['must_not_contain'] or 'nothing fixed'}")
                 st.caption(f"Why: {t['why']} · learned {t['learned']}")
             kept = feedback.verified_lookups(common.root())
-            st.markdown(f"**Verified lookups ({len(kept)})**")
+            st.markdown(f"**Lookups a person approved ({len(kept)})**")
             for v in kept:
                 st.markdown(f"- {v['purpose']}")
                 st.caption(f"`{v['sql'][:300]}`")

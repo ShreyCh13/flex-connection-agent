@@ -11,4 +11,4 @@ description: Re-fetch the real data (zone load, temperature, prices) and confirm
    one-minute ranges. Report every difference. A changed peak moves the limit and every number after it: say so first.
 4. Run `/check-data`, then the full tests (`.venv/bin/python evals.py`). Known-answer tests will fail if the data
    moved; update their expected values only after a person agrees the new data is right.
-5. Note the fetch date in the commit message. `table.manifest()` shows it on the Data and checks page.
+5. Note the fetch date in the commit message. `table.manifest()` shows it under Behind the numbers.

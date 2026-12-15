@@ -9,14 +9,19 @@ about four years for a network upgrade. In any hour where zone load plus the sit
 site must cut its grid draw by the excess. Enrolled homes (air conditioning and heating, water heaters, EV chargers)
 can turn down for up to four hours a day to take part of that cut. Onsite backup or pausing compute covers the rest.
 
+**Who it is for.** A data center developer: someone who knows sites, utilities, power contracts and generators, is
+not an analyst, and wants help deciding. So the pages use their words, open on the two options side by side, and keep
+the working out of sight. Sources, definitions and checks are one link away for anyone who wants them.
+
 It has three layers:
 
 1. **A trusted data layer.** Real data, cleaned with a record of every fix; named metrics defined once; every
    important number checked a second way on every build.
 2. **A standard brief**, built from that layer by code with no AI. It is the answer before anyone asks anything.
-3. **An analyst agent**, docked beside every page. It answers questions, runs what-ifs, pins charts, and proposes
-   input changes that wait for the developer's Accept. It never types a number from the data: it points at a computed
-   result and code fills the number in. Wrong answers become tests.
+3. **An analyst agent**, docked beside every page. It answers anything about the site (what a number means, how it
+   was worked out, where the data came from), runs what-ifs, and reads whatever the developer hands over, in any
+   shape. What it suggests (an input change, a new site) waits for the developer's Accept. It never types a number
+   from the data: it points at a computed result and code fills the number in. Wrong answers become tests.
 
 **It gives no verdicts.** Numbers come per weather year and as ranges, with what the data can and can't say. The
 developer decides.
@@ -25,23 +30,28 @@ developer decides.
 
 | Page | Its job |
 |---|---|
-| **Sites** | Every offer being looked at. Each site keeps its inputs and their sources, the versions of its brief, and its conversation. |
-| **Set up** | The intake. Every input shows where its value came from. A home program's own data can replace the simulated layer, from a file or over an MCP connection. "Research this site" searches the web and proposes what it finds, with links. |
-| **Brief** | The standard output (below). Each input change makes a new version, with a line saying what changed since the last one. Downloads as a document. |
-| **Ask** | The analyst at full width. The same conversation sits beside every other page. Chat commands answered by code with no AI: `/brief`, `/checks`, `/help`; `/research` starts the research. |
-| **Data and checks** | The sources, the cleaning record, the metric dictionary, every check, the last test runs, and the feedback queue. |
+| **Sites** | Every offer being looked at. Each keeps its inputs, what was handed over, its brief and its conversation. A new site can also be set up by describing it to the analyst. |
+| **Set up** | "Tell us about this site": paste or upload whatever you have, in any shape (the utility's offer, emails, a term sheet, a spreadsheet, notes). The analyst reads it, suggests the inputs it finds with your own words as the source, keeps the facts that fit no input, and says what the analysis shows against them. The field-by-field form is behind a switch. A home program's own data replaces the example program, by file or over an MCP connection. |
+| **Brief** | The standard output (below). Each accepted change makes a new version, with a line saying what changed. Downloads as a document. |
+| **Ask** | The analyst at full width. The same conversation sits beside every other page and stays in view as the page scrolls. Chat commands answered by code with no AI: `/brief`, `/checks`, `/help`; `/research` starts the research. |
+| **Behind the numbers** | Off the menu, one link away at the foot of each page: what each number means, where the data comes from, how it is checked, the last test runs, and flagged answers. |
 
 ## The standard brief
 
-The same sections, in the same order, for any site:
+The same sections, in the same order, for any site, in the developer's words:
 
-1. **The answer in one minute:** the cut, what homes cover, what's left for the site, the cheapest way to cover it,
-   and the cost of waiting. Each line is tagged real, simulated, calculated or case input.
-2. **When the cuts happen:** hours cut by month and hour of day.
-3. **How long events last:** the longest event, cut days in a row, hours the whole site is off the grid.
-4. **What changes it:** the same six stress cases for every site.
-5. **How far to trust it:** every check, run on this build.
-6. **Inputs and where each came from.**
+1. **Connect now, or wait:** the two options side by side. How often the site is cut and what covering that costs,
+   against the margin not earned while waiting.
+2. **A year on the flexible connection:** hours and days cut, energy cut, what homes cover, what is left and the
+   cost, in the weather of four real years.
+3. **Who covers the cut:** homes, backup generators and paused computing, year by year.
+4. **When it happens:** hours cut by month and time of day.
+5. **How long it lasts:** the longest single cut, days in a row, hours with the whole site off the grid.
+6. **What could change this:** the same six cases for every site.
+7. **Behind these numbers** (folded): what is measured and what is an example, and every input with where it came
+   from.
+
+The checks still run on every build and travel with the brief. The page shows one only if it fails.
 
 On the case's values (Pepco zone, a 200 MW site, limit = 2025 peak − 350 MW):
 
@@ -55,15 +65,15 @@ On the case's values (Pepco zone, a 200 MW site, limit = 2025 peak − 350 MW):
 Waiting gives up $1.05B of margin a year (200 MW × 8,760 h × $600/MWh). Events last up to 7–10 hours and run 3–5
 days in a row, while homes can be called 4 hours a day. That is why homes cover 21–27% of the cut.
 
-| Stress case | Cut hours a year | Cost of covering |
+| If | Hours cut a year | Cost to cover them |
 |---|---|---|
-| As it stands | 24 to 89 | $0.6M to $3.1M a year |
-| 3°F hotter all year | 120 to 192 (103 to 203 across three ways of measuring the heat response) | $4.3M to $7.4M a year |
-| Limit 100 MW lower | 46 to 114 | $1.1M to $4.1M a year |
-| January 10°F colder | 28 to 98 | $0.6M to $3.4M a year |
-| Load grows 2% a year | 109 to 185 by year 4 | $7.9M to $19.7M over 4 years |
-| Home program twice the size | 24 to 89 | $0.5M to $2.9M a year |
-| Gas price doubles | 24 to 89 | $0.7M to $3.5M a year |
+| As things stand | 24 to 89 | $0.6M to $3.1M a year |
+| Every day is 3°F hotter | 120 to 192 (103 to 203 across the likely range of how demand follows heat) | $4.3M to $7.4M a year |
+| The zone's limit is 100 MW lower | 46 to 114 | $1.1M to $4.1M a year |
+| January is 10°F colder | 28 to 98 (25 to 104 across the same range) | $0.6M to $3.4M a year |
+| Demand in the zone grows 2% a year | 109 to 185 by year 4 | $7.9M to $19.7M over 4 years |
+| The home program is twice the size | 24 to 89 | $0.5M to $2.9M a year |
+| Gas prices double | 24 to 89 | $0.7M to $3.5M a year |
 
 ## How it works
 
@@ -76,7 +86,7 @@ Every hour of every case lines up the same date and hour, from weather to cost:
 ```
 
 ```
- app.py + views/        Sites · Set up · Brief · Ask · Data and checks, with the analyst docked on every page
+ app.py + views/        Sites · Set up · Brief · Ask (Behind the numbers is off the menu), the analyst docked on every page
       │
       ├─► flexconnect/brief.py     the standard brief, built by code (no AI)
       ├─► flexconnect/analyst.py   Claude: picks tools, writes the answer; a number check; proposes, never applies
@@ -146,12 +156,13 @@ step it came from.
 - A number in an answer is either a tag or one of the few things a person may type: a year, a date, a time of day,
   a small count, or a number the developer or the case gave.
 - Anything else typed, and any tag that doesn't exist, is sent back once to be fixed.
-- Under each answer, "Where each number came from" lists every number with what it is and the step it came from.
+- Under each answer, "How this was worked out" stays folded. Opened, it lists each step with the figures that came
+  from it.
 - Ranges come from the tool. The model doesn't build one by picking two per-year numbers.
 
 ### The learning loop
 
-`flexconnect/feedback.py`, with a Feedback tab on the Data and checks page:
+`flexconnect/feedback.py`, with a Flagged answers tab under Behind the numbers:
 
 1. Every answer has a thumbs up and down. A thumbs-down, with a note on what's wrong, joins a review queue with the
    answer's full trail.
@@ -163,8 +174,8 @@ step it came from.
 
 ### Checks: every important number a second way
 
-`flexconnect/checks.py` runs 12 checks on every build (0.6 seconds). The brief shows the result; Data and checks
-shows each one with how it was done.
+`flexconnect/checks.py` runs 12 checks on every build (0.6 seconds). They stay out of the reader's way: the brief
+shows one only if it fails, Behind the numbers lists each with how it was done, and the analyst explains them when asked.
 
 | Check | Result on the case |
 |---|---|
@@ -202,10 +213,18 @@ do use it, so the brief shows them with a band (82% to 109% of the model's respo
 | `rerun` | Any what-if: before and after, per weather year, including NPV. Changes nothing. |
 | `value` | Costs by resource, NPV of connecting now minus waiting, and the whole project once capex is given. |
 | `set_assumptions` | Proposes that an input really is different, with its source. Nothing changes until the developer clicks **Accept**. |
-| `show` | Pins a chart to the brief. It follows the site's current inputs. |
+| `show` | Adds a chart to the brief. It follows the site's current inputs. |
+| `checks` | How the numbers were checked, what was cleaned and where each source came from. Used only when the developer asks. |
+| `new_site` | Proposes setting up another site with its inputs. Nothing is created until the developer clicks **Accept**. |
+| `note_facts` | Keeps facts from the developer's material that matter but fit no input (a cap on cut hours, a notice period, a permit limit). |
 | `web_search` | Outside facts only, cited. |
 
 What the agent always does:
+- **Speaks the developer's language.** "Your site", "hours cut", "backup generators"; "in a year with weather like
+  2024". It gives the answer, not the method, and explains the working only when asked.
+- **Takes anything.** Material in any shape (`flexconnect/intake.py` reads PDF, Word, Excel, CSV, text and email) is
+  kept with the site and rides with every question. The agent proposes the inputs it finds, each with the
+  developer's own words as its source, and sets the other facts against the analysis.
 - **No verdicts.** No "take it", no scores, no judging words.
 - **It proposes; the developer commits.** It can't apply an input change, and it can't set an uploaded file.
 - **Numbers by reference.** It points at computed results; code fills the numbers in and records their source.
@@ -237,24 +256,24 @@ Pick the runtime on the Ask page where the SDK is installed (`pip install -r req
 
 ## Inputs and where they come from
 
-Every input carries one of five sources, shown in Set up and in the brief:
+Every input carries a source, shown in Set up and in the brief:
 
 | Source | Meaning |
 |---|---|
-| Given by the case | 200 MW site · limit = 2025 peak − 350 MW · 4-year wait · home program up to about 70 MW · 4 home hours a day · $150 / $250 / $600 per MWh |
-| From real data | Homes' share of zone load (EIA-861) |
-| Chosen for this project | 8% discount rate (a placeholder) · turn-down depths (HVAC 30%, water heaters and EVs 100%) · water heaters 13% and EVs 2% of home energy · perfect day-ahead forecast · backup sized to the whole site |
-| From you | Typed in Set up, or an uploaded file |
-| From a connected source | Fetched over MCP, for example a home program's server |
-| Proposed by the analyst, accepted by you | With the developer's words or a web link as the note |
+| Given in the case | 200 MW site · limit = 2025 peak − 350 MW · 4-year wait · home program up to about 70 MW · 4 home hours a day · $150 / $250 / $600 per MWh |
+| From measured data | Homes' share of zone load (EIA-861) |
+| A starting assumption | 8% discount rate (a placeholder) · turn-down depths (HVAC 30%, water heaters and EVs 100%) · water heaters 13% and EVs 2% of home energy · perfect day-ahead forecast · backup sized to the whole site |
+| Set by you | Typed in Set up, or an uploaded file |
+| From a connected home program | Fetched over MCP from a program's server |
+| Suggested by the analyst, accepted by you | With the developer's own words, the file they came from, or a web link as the note |
 
 ## Evals
 
 Run `.venv/bin/python evals.py`. `EVALS=offline` makes no API calls; `EVALS=agent` runs the live questions;
-`EVALS=golden` runs generated known-answer questions. Results are saved to `data/evals_last.json` and shown on the
-Data and checks page.
+`EVALS=golden` runs generated known-answer questions. Results are saved to `data/evals_last.json` and shown under
+Behind the numbers.
 
-- **56 offline tests** (48 on the data and tools, 8 on the agent's loop with a scripted stand-in for Claude). Among them:
+- **59 offline tests** (50 on the data and tools, 9 on the agent's loop with a scripted stand-in for Claude). Among them:
   - energy balances every hour, and homes stay within their limits;
   - every metric compiles, and the core ones match a direct calculation for every weather year;
   - all 12 checks run and none fails;
@@ -262,9 +281,13 @@ Data and checks page.
   - the learning loop: a flagged answer becomes a test, and an approved lookup is kept once;
   - home-program data over MCP is listed, fetched and validated like an upload;
   - the Agent SDK hook lets project tools run, strips an uploaded file, and denies every other tool;
-  - the brief contains no verdict, and the analyst can only propose input changes.
-- **Live analyst tests** (`EVALS=agent`): 13 questions, one of each kind a developer asks plus traps, and every test
-  learned from feedback.
+  - the brief contains no verdict, no tags and no checks on show, and what covers the cut adds up to the cut;
+  - the hand-over: Word, Excel and text are read, kept with the site and sent with every question, and a number
+    quoted from that material is not mistaken for a made-up one;
+  - the analyst can only propose: an input change, or a new site.
+- **Live analyst tests** (`EVALS=agent`): 17 questions, one of each kind a developer asks (including how a number is
+  worked out and whether it can be trusted), a new site, a hand-over of unstructured material, traps, and every test
+  learned from feedback. Two of them also check that none of the machinery shows in the answer.
 - **Golden tests** (`EVALS=golden`): every metric × weather year is a question with a certified answer (40 in all).
   Each run asks an even spread of 8.
 - **Agent SDK tests** (`EVALS=sdk`): a known answer through the SDK, a follow-up that relies on the saved session,
@@ -298,7 +321,8 @@ flexconnect/
   metrics.yml, metrics.py   the metric dictionary and its compiler
   checks.py             every important number a second way
   brief.py              the standard brief
-  sites.py              sites, input sources, brief versions
+  sites.py              sites, input sources, brief versions, what was handed over
+  intake.py             "give me everything you have": reads files in any shape and hands them to the analyst
   answer.py             one-minute answer, what-if, money, free SQL
   refs.py               numbers by reference: tag, check, fill
   feedback.py           the learning loop: review queue, learned tests, verified lookups
@@ -326,8 +350,9 @@ docs/                   WALKTHROUGH.md (plain English) · SYSTEM_MAP.md and its 
    time. Decades of NOAA history would turn four weather years into a distribution.
 4. **A better weather model at the peaks.** Humidity and lagged heat, tested on held-out years, to narrow the band on
    heat cases.
-5. **The utility's real terms.** A limit that varies by season or hour, notice periods, a cap on backup hours (the
-   engine accepts one; no input feeds it yet).
+5. **The utility's real terms.** A limit that varies by season or hour, notice periods, a cap on cut hours or backup
+   hours. Today the analyst keeps such terms as facts and sets the results against them; the engine does not yet
+   apply them hour by hour.
 
 ## Sources
 

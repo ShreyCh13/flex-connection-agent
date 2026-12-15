@@ -26,8 +26,9 @@ it cost compared with waiting four years?*
 1. **A trusted data layer.** Real grid, weather and price data, cleaned with a record of every fix. Every number has
    a name and a definition, and the important ones are checked a second way every time.
 2. **A standard brief.** A one-page answer built by code, with no AI involved, in the same shape for any site.
-3. **An analyst agent** you can talk to on every page. It answers questions, tries what-ifs, and proposes changes
-   that wait for your approval. It never types a number from the data, and its mistakes become tests.
+3. **An analyst agent** you can talk to on every page. It answers questions, tries what-ifs, reads whatever you hand
+   it, and suggests changes that wait for your approval. It never types a number from the data, and its mistakes
+   become tests.
 
 It never gives a verdict like "take it". It shows the numbers for several weather years, says what the data can and
 can't tell you, and leaves the decision to the developer.
@@ -36,19 +37,29 @@ can't tell you, and leaves the decision to the developer.
 
 ## 2. Who it's for, and how they'd use it
 
-The person deciding whether to accept the utility's offer: a development or interconnection lead. They have a few
-weeks, they aren't a data scientist, and they must defend the decision to an investment committee, a lender and the
-utility. So every number has to show where it came from.
+**The person:** a data center developer deciding whether to accept the utility's offer. They know their business
+well: sites, utilities, power contracts, generators, what an hour of lost computing costs. They are not an analyst
+and don't want to become one. They want something that helps them decide and that they can defend to an investment
+committee, a lender and the utility.
+
+Three things follow from that, and they shape every page:
+
+- **Their words, not ours.** "Hours cut", "backup generators", "in a year with weather like 2024". No analyst terms.
+- **The answer first, the working out of sight.** Nothing on the page explains a method. The sources, the definitions
+  and the checks are one link away, for anyone who wants them.
+- **Take whatever they have.** Nobody should have to fill in a form to get started.
 
 The pages follow their work, left to right:
 
 | Page | What they do there |
 |---|---|
-| **Sites** | See every offer they're looking at, or start a new one. |
-| **Set up** | Fill in what they know. Every input shows where its value came from. Bring in a home program's own data, from a file or a live connection. Ask for the site to be researched. |
+| **Sites** | See every offer they're looking at, or start a new one. They can also just tell the analyst about a new site. |
+| **Set up** | Hand over whatever they have, in any shape: the utility's offer, emails, a term sheet, a spreadsheet, notes. The analyst reads it and suggests what to set. A switch opens the field-by-field form for anyone who prefers it. |
 | **Brief** | Read the standard answer. It's there before they ask anything. |
-| **Ask** | Talk to the analyst at full width. The same conversation also sits beside every other page. |
-| **Data and checks** | See the sources, what was cleaned, how every number is defined, how it was checked, and the answers people flagged as wrong. |
+| **Ask** | Talk to the analyst at full width. The same conversation also sits beside every other page, and stays in view as the page scrolls. |
+
+A fifth page, **Behind the numbers**, is kept off the menu. A link at the foot of every page opens it: what each
+number means, where the data comes from, how it was checked, and the answers people flagged as wrong.
 
 ---
 
@@ -56,19 +67,26 @@ The pages follow their work, left to right:
 
 The brief has the same sections, in the same order, for any site:
 
-1. **The answer in one minute.** Five lines: the cut, what homes cover, what's left, the cheapest way to cover it,
-   and the cost of waiting. Each line is tagged real, simulated, calculated or case input.
-2. **When the cuts happen.** A grid of months against hours of the day. For this site they're June to September
-   afternoons, with a few on January mornings.
-3. **How long events last.** The longest event (7 to 10 hours), cut days in a row (3 to 5), and the hours when the
-   whole site is off the grid (9 to 51 a year).
-4. **What changes it.** The same six stress cases for every site: hotter, a lower limit, a cold January, load
-   growth, a bigger home program, pricier gas.
-5. **How far to trust it.** The checks, run on this build (section 6).
-6. **Inputs and where each came from.**
+1. **Connect now, or wait?** The two options side by side. Connect now: the site runs from day one, is cut 24 to 89
+   hours a year, and covering those hours costs $0.6M to $3.1M a year. Wait: the site doesn't run until the upgrade
+   is built, and $1.05B of margin a year is not earned.
+2. **A year on the flexible connection.** Hours and days cut, energy cut, what homes cover, what's left and the cost,
+   replayed in the weather of four real years.
+3. **Who covers the cut.** One bar per year: homes, backup generators, paused computing.
+4. **When it happens.** A grid of months against times of day. For this site it's June to September afternoons, with
+   a few January mornings.
+5. **How long it lasts.** The longest single cut (7 to 10 hours), the most days in a row with a cut (3 to 5), and
+   the hours with the whole site off the grid (9 to 51 a year).
+6. **What could change this.** The same six cases for every site: hotter, a lower limit, a cold January, growing
+   demand, a bigger home program, pricier gas.
+7. **Behind these numbers**, folded shut: what is measured and what is an example, and every input with where it came
+   from.
 
 Each time an input changes, the brief gets a new version number and a line saying what changed and what it did to the
 numbers. It downloads as a document to hand on.
+
+**What is deliberately not on the page:** the checks. They still run every time (section 6), and the page will say so
+if one ever fails. Otherwise the reader gets the answer, and the proof is one click away.
 
 **Why this matters:** most readers won't chat. They'll open the page and read. The brief gives them a complete,
 checked answer with no AI in its numbers.
@@ -116,7 +134,9 @@ The analyst can still write a free-form lookup for something the dictionary does
 
 ## 6. Checks: every important number, a second way
 
-On every build, 12 checks compare a number with a second method or a second source. A few of them:
+On every build, 12 checks compare a number with a second method or a second source. The developer never has to look
+at them: they sit under Behind the numbers, and the analyst explains them in plain words if asked "how do I know this
+is right?". A few of them:
 
 - **Cut hours, two ways.** The engine and a plain count both give 24, 51, 89 and 56.
 - **Our load data against the utilities' sales.** The area's load is 5.3% above what Pepco and SMECO sold, which is
@@ -178,16 +198,35 @@ Its tools:
 | **one-minute answer** | The case's main question, the same way every time. |
 | **rerun** | "What if?" Before and after. It changes nothing. |
 | **value** | The money: costs and NPV. |
-| **set assumptions** | "This number IS different." It **proposes** the change; a card appears with Accept and Reject. |
-| **show** | Pins a chart into the brief. |
+| **set assumptions** | "This number IS different." It **proposes** the change; a card appears under the answer with Accept and Reject. |
+| **show** | Adds a chart to the brief. |
+| **checks** | "How do I know this is right?" The checks, what was cleaned and where each source came from. Only when asked. |
+| **new site** | "Set up another site." It proposes the site and its inputs; Accept creates it. |
+| **note facts** | Keeps a fact that matters but fits no input, such as a cap on cut hours or a notice period. |
 | **web search** | Outside facts, with links. |
 
-Under every answer, "How it got there" lists each step as a plain sentence with a tag:
+**How it talks.** Its rulebook starts with who it is talking to: a developer who knows the business and wants help
+deciding, not a lesson in analysis. So it says "your site" and "in a year with weather like 2024", gives the answer
+and not the method, and never mentions tools or checks unless asked how something was worked out.
 
-- **from the brief's own code**: the most trusted;
-- **named metric**: a lookup from the dictionary;
-- **verified lookup**: a one-off question a person approved, reused word for word;
-- **one-off lookup**: a question the AI wrote itself.
+**Handing it anything.** Paste a letter, drop in a PDF, a Word file or a spreadsheet, in Set up or straight into the
+chat. The analyst:
+
+- suggests the inputs it can find, each with your own words as the source, on a card you accept or reject;
+- keeps the facts that fit no input (a cap of 100 cut hours a year, two hours' notice, a permit limit);
+- sets those facts against the analysis: "in weather like 2024 the hours cut go over the cap; in the other three
+  years they stay under it";
+- says what it is still assuming because nothing was given.
+
+What was handed over stays with the site and rides along with every later question.
+
+Under every answer, "How this was worked out" stays folded shut. Opened, it lists each step as a plain sentence with a
+label:
+
+- **the brief's own calculation**: the most trusted;
+- **a standard figure, defined once**: a lookup from the dictionary;
+- **a lookup a person approved**: a one-off question someone approved, reused word for word;
+- **a one-off lookup**: a question the AI wrote itself.
 
 ### Numbers by reference
 
@@ -195,7 +234,7 @@ The analyst doesn't type numbers from the data. Before it sees a result, code pu
 `89 {{n12}}`. The analyst writes the tag, and code swaps in the number and remembers which step it came from.
 
 - If it types a number that should have been a tag, or invents a tag, the answer goes back once to be fixed.
-- Under each answer, "Where each number came from" lists every number, what it is, and its step.
+- Opened, "How this was worked out" shows each figure in the answer beside the step it came from.
 - It may still type the few things a person would: a year, a date, a small count, a number you gave it.
 
 ### The learning loop
@@ -203,8 +242,8 @@ The analyst doesn't type numbers from the data. Before it sees a result, code pu
 Every answer has a thumbs up and down.
 
 1. Thumbs-down, say what's wrong, and the answer joins a review queue with its full trail.
-2. On Data and checks, under Feedback, a person turns it into a test: what a right answer must contain, and what it
-   must not.
+2. Under Behind the numbers, in Flagged answers, a person turns it into a test: what a right answer must contain, and
+   what it must not.
 3. That test runs with all the others from then on, so the mistake can't come back unnoticed.
 4. Thumbs-up on an answer that used a one-off lookup can keep that lookup as verified, so the same question gets the
    same lookup next time.
@@ -243,7 +282,9 @@ The agent ideas worth naming:
 | Sessions | The conversation for each site is saved and resumed (Agent SDK). |
 | Skills | Routines written down once and followed the same way each time. |
 | A semantic layer | Numbers are looked up by name, with one definition each. |
-| The agent proposes, the human commits | It can suggest an input change but never apply one. Only Accept does. |
+| The agent proposes, the human commits | It can suggest an input change or a new site but never make one. Only Accept does. |
+| Unstructured intake | It reads whatever the developer hands over and turns it into suggested inputs and kept facts. |
+| A persona in the rulebook | It is told who it is talking to, so it answers in the developer's words and hides the working. |
 | Provenance | Every input and every answer step shows where it came from. |
 | Guardrails | No verdicts; read-only data; a cap on rounds; unknown names refused; it can't touch uploaded files. |
 | Research | It searches the web for a site's terms and proposes what it finds, with links. |
@@ -255,22 +296,25 @@ The agent ideas worth naming:
 
 ## 9. How we know it works
 
-- **56 offline tests** that don't call the AI. Among them:
+- **59 offline tests** that don't call the AI. Among them:
   - energy adds up in every hour;
   - every named metric matches a direct calculation;
   - none of the 12 checks fails;
   - a typed number or a made-up tag is caught;
   - a flagged answer becomes a test;
   - the Agent SDK's hook refuses any tool that isn't this project's;
-  - the analyst can't apply a change or touch an uploaded file.
-- **Live questions** to the real analyst: one of each kind a developer asks, plus traps, plus every test learned from
-  feedback.
+  - the analyst can't apply a change, create a site or touch an uploaded file on its own;
+  - Word, Excel and text files are read and kept with the site, and a number quoted from them isn't mistaken for a
+    made-up one;
+  - the brief shows no tags and no checks, and what covers the cut adds up to the cut.
+- **Live questions** to the real analyst: one of each kind a developer asks, a new site, a hand-over of a made-up
+  utility letter, traps, and every test learned from feedback.
 - **Golden questions.** Every metric for every weather year is a question with a certified answer, 40 in all. Each
   run asks 8 of them.
 - **Agent SDK questions.** A known answer, a follow-up that relies on the saved session, and a change that must be
   proposed, not applied.
 
-The latest results show on the Data and checks page, under Tests.
+The latest results show under Behind the numbers, in How it is checked.
 
 ---
 
@@ -299,13 +343,13 @@ be called 4 hours a day.
 
 | Minute | Do | Say |
 |---|---|---|
-| 0–1 | Open the app on the Brief | "This is the answer before anyone asks: built by code, the same shape for any site. No AI in these numbers." |
-| 1–2 | Scroll: when, how long, what changes it | "Cuts come on summer afternoons, last up to 10 hours, several days running. That's why homes at 4 hours a day cover about a quarter." |
-| 2–3 | Stop at "How far to trust it" | "Ten checks agree by a second method. Two are flagged, both about the weather model, so the heat case shows a spread." |
-| 3–4 | In the chat: "The utility says the limit is actually 5,600 MW", then Accept | "It proposes; I commit. The brief becomes version 2 and says what changed." |
-| 4–5 | Open "How it got there" and "Where each number came from" | "Each step is tagged, and every number in the answer points at the step it came from. The AI didn't type these numbers; code filled them in." |
-| 5–6 | Set up: show sources; mention the home program file | "Every input shows where it came from. A real home program's data replaces the invented layer with one upload." |
-| 6–7 | Data and checks, then its Feedback tab | "Sources, every metric's definition, every check. This found a real error: the homes' share ignored a second utility. And a thumbs-down on any answer lands here and becomes a test." |
+| 0–1 | Open the app on the Brief | "This is built for a developer, not an analyst. It opens on the decision: connect now, or wait. No AI in these numbers." |
+| 1–2 | Scroll: the year, who covers the cut, when, how long | "Cuts come on summer afternoons, last up to 10 hours, several days running. That's why homes at 4 hours a day cover about a quarter." |
+| 2–3 | Set up: paste a few lines from a made-up utility letter, click Read it | "No form. I hand over whatever I have. It finds the inputs, quotes my own words as the source, and keeps the terms that fit no field." |
+| 3–4 | Read the answer, then Accept the card | "It set the 100-hour cap against the numbers: over the cap in weather like 2024, under it in the other years. It suggests; I commit. The brief is now version 2." |
+| 4–5 | Ask "How do I know these numbers are right?" | "The checks run every time but stay out of the way. Ask, and it explains them in plain words." |
+| 5–6 | Open "How this was worked out" under an answer | "Every step, and every figure beside the step it came from. The AI didn't type these numbers; code filled them in." |
+| 6–7 | Click Behind the numbers at the foot of the page | "Sources, definitions, checks, and the answers people flagged. A thumbs-down becomes a test." |
 
 ---
 
@@ -316,6 +360,10 @@ be called 4 hours a day.
 - **"How do you stop it asking the wrong question of the data?"** Named metrics: it asks by name and code writes the
   query the same way every time. Free-form lookups are allowed but tagged.
 - **"Why no recommendation?"** The data has gaps, four years is a small sample, and the developer carries the risk.
+- **"Why hide the checks?"** The reader is a developer who wants the answer. The checks still run every time, the
+  page speaks up if one fails, and they are one click or one question away.
+- **"What if my information isn't in a neat table?"** It doesn't need to be. Paste or upload it and the analyst
+  proposes what to set, with your own words as the source.
 - **"What's weakest?"**
   - Home flexibility is invented until a real program's file is uploaded.
   - The weather model runs low at the hottest hours, so heat cases carry a spread.
@@ -345,7 +393,8 @@ be called 4 hours a day.
 | `flexconnect/metrics.yml`, `metrics.py` | The metric dictionary and the code that turns a request into a query |
 | `flexconnect/checks.py` | Every important number, a second way |
 | `flexconnect/brief.py` | The standard brief |
-| `flexconnect/sites.py` | Sites, where each input came from, brief versions |
+| `flexconnect/sites.py` | Sites, where each input came from, brief versions, what was handed over |
+| `flexconnect/intake.py` | "Give me everything you have": reads files of any kind and hands them to the analyst |
 | `flexconnect/answer.py` | The one-minute answer, what-ifs, money, free-form lookups |
 | `flexconnect/refs.py` | Numbers by reference: tag every number, check the answer, fill the numbers in |
 | `flexconnect/feedback.py` | The learning loop: the review queue, learned tests, verified lookups |

@@ -74,7 +74,7 @@ async def guard(input_data, tool_use_id=None, context=None):
                                    "permissionDecisionReason": "Only the analysis tools, web search and the researchers are allowed."}}
 
 
-async def _run(question, history, current, verified, research, session_id, ledger):
+async def _run(question, history, current, verified, research, session_id, ledger, context=None):
     state = {"current": dict(current or {}), "steps": [], "outputs": [], "ui": []}
     started = time.time()
 
@@ -129,7 +129,7 @@ async def _run(question, history, current, verified, research, session_id, ledge
     earlier = ""
     if history and not session_id:                                    # no SDK session yet: hand over the chat so far
         earlier = "Earlier in this conversation:\n" + "\n".join(f"{m['role']}: {m['content']}" for m in history[-8:]) + "\n\n"
-    said = [question, analyst.SYSTEM] + [m["content"] for m in (history or []) if isinstance(m.get("content"), str)]
+    said = [question, analyst.SYSTEM, context or ""] + [m["content"] for m in (history or []) if isinstance(m.get("content"), str)]
     said.append(json.dumps(table.assumptions(**analyst._merge(state["current"], None)), default=str))   # the case's own inputs
     info = {"session_id": session_id, "cost_usd": None}
 
@@ -148,7 +148,7 @@ async def _run(question, history, current, verified, research, session_id, ledge
     if research or question.strip().startswith("/"):                 # a leading "/" would be read as an SDK command
         question = RESEARCH_PROMPT if research else question.strip().lstrip("/")
     async with ClaudeSDKClient(options=options) as client:
-        raw = await answer(client, earlier + note + question)
+        raw = await answer(client, earlier + note + (context + "\n\n" if context else "") + question)
         inputs = [json.dumps(s["input"], default=str) for s in state["steps"]]
         typed, unknown = refs.problems(raw, ledger, refs.allowed_numbers(said + inputs, state["outputs"]))
         if typed or unknown:                                          # send it back once, in the same session
@@ -169,18 +169,18 @@ async def _run(question, history, current, verified, research, session_id, ledge
     return result
 
 
-def run(question, history=None, current=None, verified=None, research=False, session_id=None, ledger=None):
+def run(question, history=None, current=None, verified=None, research=False, session_id=None, ledger=None, context=None):
     """Answer one question on the Agent SDK. Pass the session_id and ledger from the last run to continue a conversation."""
     for name in ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"):       # the app's own key, straight to Anthropic
         os.environ.pop(name, None)
     os.environ["ANTHROPIC_API_KEY"] = analyst.clean_key(os.environ.get("ANTHROPIC_API_KEY")) or ""
     ledger = {int(k): v for k, v in (ledger or {}).items()}           # tags keep counting up across a session
     try:
-        result = asyncio.run(_run(question, history, current, verified, research, session_id, ledger))
+        result = asyncio.run(_run(question, history, current, verified, research, session_id, ledger, context))
     except Exception:
         if not session_id:
             raise
-        result = asyncio.run(_run(question, history, current, verified, research, None, ledger))   # the session is gone: start one
+        result = asyncio.run(_run(question, history, current, verified, research, None, ledger, context))   # the session is gone: start one
     result["ledger"] = ledger
     return result
 

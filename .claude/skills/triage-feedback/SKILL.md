@@ -1,6 +1,6 @@
 ---
 name: triage-feedback
-description: Work through answers people flagged as wrong and turn each into a lasting fix. Use when asked to review feedback, or when the review queue (Data and checks, Feedback) has open items.
+description: Work through answers people flagged as wrong and turn each into a lasting fix. Use when asked to review feedback, or when the review queue (Behind the numbers, Flagged answers) has open items.
 ---
 
 # Triage feedback

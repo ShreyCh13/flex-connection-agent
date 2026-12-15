@@ -2,11 +2,14 @@
 brief.py - the standard output for a site, built by code with no AI: the same sections, in the same order, for any
 site. It is what a reader opens before asking anything.
 
-  1. the answer in one minute        4. what changes it (the same stress cases for every site)
-  2. when the cuts happen            5. how far to trust it (every check, run on this build)
-  3. how long events last            6. against waiting
+It is written for a developer, not an analyst: their words, the two options side by side, and no working on show.
+  1. connect now or wait: the two options side by side     4. when it happens
+  2. a year on the flexible connection, in four real        5. how long it lasts
+     years of weather                                       6. what could change this
+  3. who covers the cut
+The checks still run on every build and travel with the brief ("checks"); the app shows them only when asked.
 
-No verdicts: numbers per weather year and as ranges.
+No verdicts: numbers per year of weather and as ranges.
 """
 import json
 from functools import lru_cache
@@ -39,12 +42,12 @@ def _headline(changes):
 def _stress_cases(a):
     """The same cases for every site, each as changes on top of the site's own inputs."""
     return [
-        ("3°F hotter all year", {"temp_shift_f": a["temp_shift_f"] + 3}, "heat"),
-        ("Limit 100 MW lower", {"limit_mw": a["limit_mw"] - 100}, None),
-        ("January 10°F colder", {"temp_shift_f": -10, "temp_shift_months": [1]}, "heat"),
-        (f"Load grows {a['growth_pct'] + 2:g}% a year", {"growth_pct": a["growth_pct"] + 2}, "growth"),
-        ("Home program twice the size", {"home_cap_mw": 2 * a["home_cap_mw"]}, None),
-        ("Gas price doubles", {"gas_usd_mmbtu": 2 * (a["gas_usd_mmbtu"] or table.gas_2025_avg())}, None),
+        ("Every day is 3°F hotter", {"temp_shift_f": a["temp_shift_f"] + 3}, "heat"),
+        ("The zone's limit is 100 MW lower", {"limit_mw": a["limit_mw"] - 100}, None),
+        ("January is 10°F colder", {"temp_shift_f": -10, "temp_shift_months": [1]}, "heat"),
+        (f"Demand in the zone grows {a['growth_pct'] + 2:g}% a year", {"growth_pct": a["growth_pct"] + 2}, "growth"),
+        ("The home program is twice the size", {"home_cap_mw": 2 * a["home_cap_mw"]}, None),
+        ("Gas prices double", {"gas_usd_mmbtu": 2 * (a["gas_usd_mmbtu"] or table.gas_2025_avg())}, None),
     ]
 
 
@@ -55,33 +58,62 @@ def _build(key):
     one, val, ev = answer.one_minute_answer(changes or None), answer.value(changes or None), answer.events(changes or None)
     per = one["per_weather_year"]
     years = list(per)
+    wait = f"{a['wait_years']:g}"
     col = lambda path: [answer._get(per[y], path) for y in years]
     share = [100 * per[y]["homes"]["mwh_covered"] / max(per[y]["cuts"]["mwh"], 1e-9) for y in years]
     cost = col("cheapest_total_usd.with_backup_capacity_limit")
+    cost_range = f"{money(min(cost))} to {money(max(cost))}" if min(cost) != max(cost) else money(cost[0])
     uses_backup = any(per[y]["left_for_data_center"]["mwh"] > 0 for y in years) and a["backup_cost"] <= a["pause_cost"]
-    homes_tag = "Your file" if a.get("home_profile") else "Simulated"
+    cover_with = "backup generators" if uses_backup else "pausing compute"
+    against = one["against_waiting"]
+    over_wait = against["flexible_cost_over_wait_usd"]
+    waiting_how = f"{a['dc_mw']:g} MW × 8,760 hours × ${a['margin_usd_mwh']:g} per MWh"
+    be = [v["margin_at_which_both_paths_are_equal_usd_mwh"] for v in val["per_weather_year"].values()]
 
-    # 1. the answer in one minute: (label, text, tag)
+    # 1. the two options, side by side: (what, how much)
+    choice = {
+        "now": {"title": "Connect now, on the flexible offer",
+                "lines": [("The site runs", f"From day one, cut {span(col('cuts.hours'))} hours a year"),
+                          ("Covering the cut hours costs", f"{cost_range} a year"),
+                          (f"Over the {wait}-year wait", f"{money(min(over_wait))} to {money(max(over_wait))}")]},
+        "wait": {"title": f"Wait {wait} years for the upgrade",
+                 "lines": [("The site runs", "Not until the upgrade is built"),
+                           ("Margin not earned meanwhile", f"{money(against['waiting_margin_lost_per_year_usd'])} a year"),
+                           (f"Over the {wait}-year wait", money(against["waiting_margin_lost_over_wait_usd"]))]},
+        "level": f"The two options would cost the same only if the site earned ${min(be):,.2f} to ${max(be):,.2f} per MWh. "
+                 f"This brief uses ${a['margin_usd_mwh']:g}.",
+        "worth": f"Connecting now minus waiting: {money(val['npv_range_usd'][0])} to {money(val['npv_range_usd'][1])} in today's money "
+                 f"over the {wait} years (discounted at {a['discount_rate_pct']:g}%).",
+    }
+
+    # the same answer as five lines, for the chat's /brief and the download: (what, how much, the detail)
     one_minute = [
-        ("Cut", f"{span(col('cuts.hours'))} hours a year · {span(col('cuts.mwh'))} MWh", "Real load"),
-        ("Homes cover", f"{span(col('homes.mwh_covered'))} MWh · {span(share, '{:.0f}')}% of the cut", homes_tag),
-        ("Left for the site", f"{span(col('left_for_data_center.mwh'))} MWh", "Calculated"),
-        ("Cheapest cover", f"Homes, then {'backup' if uses_backup else 'pausing'} · {money(min(cost))} to {money(max(cost))} a year", "Calculated"),
-        ("Waiting instead", f"{money(one['against_waiting']['waiting_margin_lost_per_year_usd'])} of margin a year", "Case input"),
+        ("The site is cut", f"{span(col('cuts.hours'))} hours a year", f"{span(col('cuts.mwh'))} MWh of energy"),
+        ("Homes cover", f"{span(share, '{:.0f}')}% of that", f"{span(col('homes.mwh_covered'))} MWh"),
+        ("Left for the site to cover", f"{span(col('left_for_data_center.mwh'))} MWh", ""),
+        ("Cheapest way to cover it", f"Homes first, then {cover_with}", f"{cost_range} a year"),
+        (f"Waiting {wait} years instead", f"{money(against['waiting_margin_lost_per_year_usd'])} of margin not earned each year", waiting_how),
     ]
 
-    # 2. when: hours cut by month and hour of day, summed over the weather years, and per year
+    # 3. who covers the cut, per year of weather (MWh)
     h = table.hours(a)
-    y1 = h[(h.wait_year == 1) & (h.cut_mw > 0)]
+    first = h[h.wait_year == 1]
+    by_year = first.groupby("weather_year")[["homes_cover_mw", "backup_mw", "pause_mw"]].sum()
+    cover = {str(y): {"Homes turn down": round(float(by_year.homes_cover_mw.get(int(y), 0))),
+                      "Backup generators": round(float(by_year.backup_mw.get(int(y), 0))),
+                      "Paused computing": round(float(by_year.pause_mw.get(int(y), 0)))} for y in years}
+
+    # 4. when: hours cut by month and hour of day, summed over the years of weather, and per year
+    y1 = first[first.cut_mw > 0]
     def grid(f):
         g = f.groupby(["month", "hour"]).size()
         return [[int(g.get((m, hr), 0)) for hr in range(1, 25)] for m in range(1, 13)]
     when = {"all": grid(y1), **{str(y): grid(y1[y1.weather_year == y]) for y in years}}
 
-    # 4. what changes it
+    # 6. what could change this
     base = _headline(changes)
     band = checks.heat_response()["band_pct"]
-    stress = [{"case": "As it stands", "cut_hours": span(base["cut_hours"]), "cost": f"{money(min(base['cost']))} to {money(max(base['cost']))} a year", "band": ""}]
+    stress = [{"case": "As things stand", "cut_hours": span(base["cut_hours"]), "cost": f"{money(min(base['cost']))} to {money(max(base['cost']))} a year", "band": ""}]
     for label, ch, kind in _stress_cases(a):
         r = _headline({**changes, **ch})
         row = {"case": label, "band": ""}
@@ -91,36 +123,43 @@ def _build(key):
         else:
             row["cut_hours"] = span(r["cut_hours"])
             row["cost"] = f"{money(min(r['cost']))} to {money(max(r['cost']))} a year"
-        if kind == "heat":                                   # the response to heat is uncertain: show the spread
+        if kind == "heat":                                   # how strongly demand follows temperature is an estimate: keep its range
             lo = _headline({**changes, **ch, "weather_response_pct": band[0]})["cut_hours"]
             hi = _headline({**changes, **ch, "weather_response_pct": band[1]})["cut_hours"]
-            row["band"] = f"{min(lo + hi):,.0f} to {max(lo + hi):,.0f} hours (heat response measured three ways)"
+            row["band"] = f"{min(lo + hi):,.0f} to {max(lo + hi):,.0f}"
         stress.append(row)
+    bands = [r["band"] for r in stress if r["band"]]
 
-    be = [v["margin_at_which_both_paths_are_equal_usd_mwh"] for v in val["per_weather_year"].values()]
+    homes_line = ("What homes can turn down comes from the home program file loaded for this site." if a.get("home_profile") else
+                  f"What homes can turn down is an example program sized to the case (about {a['home_cap_mw']:g} MW at its best hour). "
+                  "A real program's data replaces it in Set up.")
     return {
         "site": {"zone": data.ZONE_NAMES.get(table.ZONE, table.ZONE), "dc_mw": a["dc_mw"], "limit_mw": a["limit_mw"], "wait_years": a["wait_years"]},
         "years": years,
+        "choice": choice,
         "one_minute": one_minute,
-        "per_year": {y: {"Cut hours": per[y]["cuts"]["hours"], "Cut MWh": per[y]["cuts"]["mwh"], "Cut days": per[y]["cuts"]["days"],
-                         "Homes cover, MWh": per[y]["homes"]["mwh_covered"], "Left for the site, MWh": per[y]["left_for_data_center"]["mwh"],
-                         "Cost per year": money(per[y]["cheapest_total_usd"]["with_backup_capacity_limit"])} for y in years},
+        "per_year": {y: {"Hours cut": per[y]["cuts"]["hours"], "Days with a cut": per[y]["cuts"]["days"],
+                         "Energy cut (MWh)": per[y]["cuts"]["mwh"], "Covered by homes (MWh)": per[y]["homes"]["mwh_covered"],
+                         "Left for the site (MWh)": per[y]["left_for_data_center"]["mwh"],
+                         "Cost to cover": money(per[y]["cheapest_total_usd"]["with_backup_capacity_limit"])} for y in years},
+        "cover": cover,
         "when": when,
         "events": ev,
-        "events_range": {"Longest event": span([e["longest_event_hours"] for e in ev.values()]) + " h",
-                         "Cut days in a row": span([e["most_cut_days_in_a_row"] for e in ev.values()]),
-                         "Hours fully off the grid": span([e["hours_whole_site_off_grid"] for e in ev.values()]),
-                         "Homes can be called": f"{a['home_hours_per_day']:g} h a day"},
+        "events_range": {"Longest single cut": span([e["longest_event_hours"] for e in ev.values()]) + " hours",
+                         "Most days in a row with a cut": span([e["most_cut_days_in_a_row"] for e in ev.values()]) + " days",
+                         "Hours with the whole site off the grid": span([e["hours_whole_site_off_grid"] for e in ev.values()]) + " a year"},
+        "homes_hours": a["home_hours_per_day"],
         "stress": stress,
-        "money": {"waiting_per_year": money(one["against_waiting"]["waiting_margin_lost_per_year_usd"]),
-                  "waiting_how": f"{a['dc_mw']:g} MW × 8,760 h × ${a['margin_usd_mwh']:g}/MWh",
+        "stress_note": ("The two temperature cases depend on how strongly demand follows the weather, which is an estimate. "
+                        f"Across its likely range they give {' and '.join(bands)} hours cut." if bands else ""),
+        "money": {"waiting_per_year": money(against["waiting_margin_lost_per_year_usd"]), "waiting_how": waiting_how,
                   "npv": f"{money(val['npv_range_usd'][0])} to {money(val['npv_range_usd'][1])}", "discount_rate": a["discount_rate_pct"],
                   "break_even": f"${min(be):,.2f} to ${max(be):,.2f}/MWh"},
         "checks": checks.run(changes or None),
         "headline": {"cut_hours": span(base["cut_hours"]), "cost": f"{money(min(base['cost']))} to {money(max(base['cost']))}"},
-        "data_line": "Real: zone load, temperature, prices, homes' share. Modeled: home load by device. "
-                     + ("Home flexibility: from your file." if a.get("home_profile") else "Simulated: what homes can turn down.")
-                     + " Each of four weather years (2022 to 2025) is one case, not a forecast.",
+        "basis": ["Demand in the zone and the temperature are measured hour by hour, for 2022 to 2025 (EIA and NOAA).",
+                  "Each of those four years is replayed as one year on the flexible connection. None is a forecast; together they show the range.",
+                  homes_line],
     }
 
 
@@ -131,23 +170,28 @@ def build(changes=None):
 
 def to_markdown(b, name, version, inputs):
     """The brief as a document to hand on."""
-    s = b["site"]
+    s, c = b["site"], b["choice"]
     out = [f"# {name}: flexible connection brief", "",
            f"{s['zone']} · {s['dc_mw']:g} MW site · zone limit {s['limit_mw']:,.0f} MW · {s['wait_years']:g}-year wait · brief {version}", "",
-           "## The answer in one minute", ""]
-    out += [f"- **{label}:** {text} ({tag.lower()})" for label, text, tag in b["one_minute"]]
+           f"## Connect now, or wait {s['wait_years']:g} years", ""]
+    for side in ("now", "wait"):
+        out += [f"**{c[side]['title']}**", ""] + [f"- {what}: {much}" for what, much in c[side]["lines"]] + [""]
+    out += [c["level"], "", c["worth"], "", "## A year on the flexible connection", "",
+            "The same year replayed in the weather of four real years.", "",
+            "| | " + " | ".join(str(y) for y in b["years"]) + " |", "|---|" + "---|" * len(b["years"])]
     rows = list(next(iter(b["per_year"].values())))
-    out += ["", "## By weather year (one year of the wait)", "", "| | " + " | ".join(str(y) for y in b["years"]) + " |", "|---|" + "---|" * len(b["years"])]
     out += [f"| {r} | " + " | ".join(f"{b['per_year'][y][r]:,}" if isinstance(b['per_year'][y][r], (int, float)) else str(b['per_year'][y][r]) for y in b["years"]) + " |" for r in rows]
+    kinds = list(next(iter(b["cover"].values())))
+    out += ["", "## Who covers the cut (MWh)", "", "| | " + " | ".join(str(y) for y in b["years"]) + " |", "|---|" + "---|" * len(b["years"])]
+    out += [f"| {k} | " + " | ".join(f"{b['cover'][str(y)][k]:,}" for y in b["years"]) + " |" for k in kinds]
     months = [(MONTHS[m], sum(b["when"]["all"][m])) for m in range(12) if sum(b["when"]["all"][m])]
-    out += ["", "## When the cuts happen", "", "Hours cut by month, all weather years together: " + ", ".join(f"{m} {n}" for m, n in months) + "."]
-    out += ["", "## How long events last", ""] + [f"- {k}: {v}" for k, v in b["events_range"].items()]
-    out += ["", "## What changes it", "", "| Case | Cut hours a year | Cost of covering | Spread |", "|---|---|---|---|"]
-    out += [f"| {r['case']} | {r['cut_hours']} | {r['cost']} | {r['band']} |" for r in b["stress"]]
-    m = b["money"]
-    out += ["", "## Against waiting", "", f"Waiting gives up {m['waiting_per_year']} of margin a year ({m['waiting_how']}). Connecting now minus waiting has an NPV of "
-            f"{m['npv']} over the wait at {m['discount_rate']:g}%. The two come out equal at a margin of {m['break_even']}."]
-    out += ["", "## How far to trust it", ""] + [f"- [{c['status']}] **{c['name']}:** {c['detail']}" for c in b["checks"]]
-    out += ["", b["data_line"], "", "## Inputs and where each came from", "", "| Input | Value | Source | Note |", "|---|---|---|---|"]
+    out += ["", "## When it happens", "", "Hours cut by month, the four years together: " + ", ".join(f"{m} {n}" for m, n in months) + "."]
+    out += ["", "## How long it lasts", ""] + [f"- {k}: {v}" for k, v in b["events_range"].items()]
+    out += ["", "## What could change this", "", "| If | Hours cut a year | Cost to cover |", "|---|---|---|"]
+    out += [f"| {r['case']} | {r['cut_hours']} | {r['cost']} |" for r in b["stress"]]
+    out += ["", b["stress_note"]] if b["stress_note"] else []
+    out += ["", "## Behind these numbers", ""] + [f"- {line}" for line in b["basis"]]
+    out += ["- Every figure is recomputed and cross-checked on each build; the detail is in the app under Behind the numbers."]
+    out += ["", "| Input | Value | Where it came from | Note |", "|---|---|---|---|"]
     out += [f"| {r['input']} | {r['value']} | {r['source']} | {r['note']} |" for r in inputs]
     return "\n".join(out) + "\n"

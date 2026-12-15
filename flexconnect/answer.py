@@ -33,6 +33,16 @@ def describe(changes=None):
                   "how": "each real weather year is replayed as a year of the wait; zone load keeps that year's hourly "
                          "shape, rescaled to 2025 total energy (plus growth_pct per wait year)"},
         "table": "hours: one row per weather_year x wait_year x hour (365 x 24 per year; Feb 29 dropped; hour-ending EST)",
+        "how_each_hour_is_worked_out": [
+            "1. Take the zone's load for the hour and add the site's size. Anything above the zone's limit is the cut: the "
+            "site must take that much less from the grid.",
+            f"2. Homes are called first, in the {a['home_hours_per_day']:g} hours of the day where they save the most, up to what the "
+            f"enrolled devices can turn down in that hour. Each MWh they turn down costs ${a['home_cost']:g}.",
+            f"3. What is left the site covers itself: onsite backup at ${a['backup_cost']:g} per MWh up to its size, then pausing "
+            f"compute at ${a['pause_cost']:g} per MWh (the margin lost).",
+            "4. Cost for the hour = homes + backup + pausing. A year's figures are those hours added up, once for each "
+            "year of real weather (2022 to 2025).",
+            f"5. Waiting instead earns nothing: site size x 8,760 hours x ${a['margin_usd_mwh']:g} per MWh of margin, each year of the wait."],
         "metric_dictionary": metrics.catalog(),
         "views": {**table.VIEW_NOTES, "note": "For free SQL only. Prefer the metric tool; read hours directly only for "
                                               "the whole wait or a column the views lack."},

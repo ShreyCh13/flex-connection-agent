@@ -1,5 +1,10 @@
 # Flexible connection analyst: rules for any agent working in this repo
 
+- **Write for the developer.** The reader knows sites, utilities and power contracts, is not an analyst, and wants
+  help deciding. Use their words, put the answer first, and keep the working (tools, checks, tests, method) out of
+  sight unless they ask. Checks and sources live under Behind the numbers, never on the brief.
+- **Take anything.** Never ask the developer to reformat material or fill in a form. `flexconnect/intake.py` reads it;
+  the analyst proposes inputs with the developer's own words as the source and keeps other facts with `note_facts`.
 - **Code computes, the agent explains.** Every number comes from a tool (`flexconnect/answer.py`, `metrics.py`,
   `brief.py`, `checks.py`). Never calculate a number yourself and never type one from the data.
 - **No verdicts.** No "take it", no scores, no judging words. Give numbers per weather year or as the tool's range.

@@ -1,6 +1,7 @@
 """
 sites.py - a site is one offer being looked at: its inputs (each with where it came from), the versions of its
-brief, its chat, and anything waiting for the developer's decision. One JSON file per site, readable by a person.
+brief, its chat, anything waiting for the developer's decision, the material they handed over and the facts kept
+from it. One JSON file per site, readable by a person.
 
 Where an input can come from:
   case      given by the case study           data      read from real data
@@ -17,9 +18,9 @@ from pathlib import Path
 from . import data, table
 
 DEFAULT_ROOT = data.ROOT / "sites"
-SOURCE_WORDS = {"case": "given by the case", "data": "from real data", "chosen": "chosen for this project",
-                "you": "from you", "analyst": "proposed by the analyst, accepted by you",
-                "connector": "from a connected source (MCP)"}
+SOURCE_WORDS = {"case": "given in the case", "data": "from measured data", "chosen": "a starting assumption",
+                "you": "set by you", "analyst": "suggested by the analyst, accepted by you",
+                "connector": "from a connected home program"}
 
 
 def _now():
@@ -31,7 +32,7 @@ def new(root, name, dc_mw=None):
     sid = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:30] or "site"
     sid = f"{sid}-{hashlib.sha1(f'{name}{_now()}'.encode()).hexdigest()[:5]}"
     site = {"id": sid, "name": name, "zone": table.ZONE, "created": _now(), "inputs": {}, "versions": [], "chat": [],
-            "pins": [], "proposals": [], "rev": 0}
+            "pins": [], "proposals": [], "materials": [], "notes": [], "rev": 0}
     if dc_mw is not None and float(dc_mw) != table.DEFAULTS["dc_mw"]:
         set_input(site, "dc_mw", float(dc_mw), "you", "given when the site was set up")
     return save(root, site)
@@ -51,6 +52,8 @@ def list_all(root):
     Path(root).mkdir(parents=True, exist_ok=True)
     out = [json.loads(f.read_text()) for f in sorted(Path(root).glob("*.json"))]
     out = [s for s in out if isinstance(s, dict) and "inputs" in s]           # only site files
+    for s in out:                                                            # sites saved before these existed
+        s.setdefault("materials", []), s.setdefault("notes", [])
     if not out:
         out = [new(root, "Pepco 200 MW (the case)")]
     return sorted(out, key=lambda s: s["created"])

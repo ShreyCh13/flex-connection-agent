@@ -10,13 +10,17 @@ The loop: Claude picks a tool -> code runs it -> the result goes back -> repeat 
   value               costs by resource, NPV of connecting flexibly now against waiting, how it moves with
                       discount rate and margin; a whole-project view when capex is given
   set_assumptions     propose new assumptions when the developer says a number is different; the developer accepts
-                      or rejects it in the panel (the agent proposes, the human commits)
-  show                pin a chart or table to the app's side panel
+                      or rejects it on a card under the answer (the agent proposes, the human commits)
+  show                add a chart or table to the brief
+  checks              how the numbers were checked, what was cleaned, where each source came from (asked for, not shown)
+  new_site            propose setting up another site; nothing is created until the developer accepts
+  note_facts          keep facts from the developer's material that matter but fit no input
   web_search          outside facts only (Anthropic server tool)
 Every tool takes `changes` to the assumptions; the app's current assumptions ride underneath every call.
 Numbers by reference (refs.py): every number in a tool result carries a tag; the model writes the tag and code
 fills in the number, so each number in an answer is tied to the step it came from. One chance to fix; all traced.
 No verdicts: the analyst lays out what the data says across cases and what it can't say; the developer decides.
+The reader is a developer, not an analyst: answers use their words and keep the working out of sight unless asked.
 """
 import json
 import os
@@ -27,7 +31,7 @@ from pathlib import Path
 
 import anthropic
 
-from . import answer, metrics, refs, table
+from . import answer, checks, metrics, refs, table
 
 ROOT = Path(__file__).resolve().parent.parent
 if not os.environ.get("ANTHROPIC_API_KEY") and (ROOT / ".env").exists():          # read a local .env, never print it
@@ -45,6 +49,15 @@ load + the site would exceed the zone's limit, the site must cut its grid draw b
 chargers, water heaters) can turn down up to 4 hours a day to take some of that cut; the rest is covered by onsite \
 backup or by pausing compute.
 
+Who you are talking to: the developer. They know their business well (sites, utilities, power contracts, generators, \
+what an hour of lost compute costs) and they want help deciding, not a lesson in analysis. Talk like a trusted colleague:
+- Use their words: "your site", "hours cut", "homes", "backup generators", "pausing compute", "the upgrade". Say "in a \
+year with weather like 2024", not "the 2024 weather year".
+- Give the answer, not the method. Do not mention tools, tags, metrics, queries, tables or checks, and do not describe \
+the steps you took, unless they ask how something was worked out, where it came from or whether it can be trusted. \
+Then explain it plainly: the rule first, then one example from their own numbers.
+- Keep it short: a few lines and at most one small table. No headings on a short answer.
+
 Everything you know comes from one hourly table (call describe to see it). Per hour it connects real temperature, \
 real zone load, home load by device (modeled from the real homes' share and a fitted weather model), what homes could \
 turn down (simulated), the limit, what the site must do, and the cost. Each real weather year (2022-2025) is a case.
@@ -55,22 +68,37 @@ the cost against waiting), call one_minute_answer and present it so it reads in 
 small table across the weather years. Lead with what happens, not with a judgment.
 - For any other number, use metric: name the metrics, how to break them down (by) and any filters (where). It runs the \
 same definition every time. Use query (free SQL) only when no named metric can express the question; start from the \
-views (yearly, monthly, daily, by_hour, year1), give it a one-sentence purpose, and say in your answer that it was a \
-one-off lookup. Query hours directly only for the whole wait.
+views (yearly, monthly, daily, by_hour, year1) and give it a one-sentence purpose. Query hours directly only for the \
+whole wait.
+- When they ask what a number means or how it is worked out, call describe: it holds each number's definition, what \
+it rests on and the rules applied to every hour. Explain it in plain words.
+- When they ask whether the numbers can be trusted, how they were checked or where the data came from, call checks \
+and tell them what was checked and what it found, in plain words. Otherwise leave the checks out of your answers.
 - For any "what if" (hotter or colder weather, load growth, gas prices, a bigger or smaller home program, other \
 costs, a different limit or site size), find the assumption that expresses it (describe lists them with notes) and call \
 rerun. Report what moved, per weather year. If the question needs an outside number (a grid operator's load forecast, \
 gas futures), find it with web_search, say where it came from, then rerun with it. If no assumption can express the \
 question, say so plainly rather than stretching one.
 - When the developer tells you a number IS different ("the limit is 5,600", "our margin is $300", "use 10%"), call \
-set_assumptions. That only proposes the change: say you have proposed it and the developer can accept it in the panel. \
+set_assumptions. That only proposes the change: say you have suggested it and they can accept it on the card below. \
 Never say it is changed or now in effect. A hypothetical ("what if...") is rerun, not set_assumptions. To go back to \
 the case's value, propose null. When a value comes from the web, pass its link in sources so the input keeps its source.
+- Material from the developer. They may hand over anything they have, in any form (an offer letter, emails, notes, a \
+pasted spreadsheet). It arrives in a block marked "From the developer". Read all of it and never ask them to reformat \
+it or fill in a form. For each fact that fits an input, propose it with set_assumptions in ONE call, and in sources \
+give their own words for each input (a short quote, and the file it came from). For each fact that matters but fits \
+no input (a cap on hours cut, a notice period, a permit limit, a date, who the parties are), keep it with note_facts, \
+and put it in perspective with the other tools: say what the analysis shows against it, such as the hours cut in each \
+year against a cap in the offer. Then say in two or three lines what the analysis is still assuming because nothing \
+was given. If something is ambiguous, say how you read it.
+- Another site. When they want to look at a different site, or a variant of this one kept apart, call new_site with a \
+short name and its inputs. This build covers the Pepco zone only: for a site in another zone, say so plainly and do \
+not propose it. Nothing is created until they accept.
 - For money questions (what it's worth, NPV, cost per MWh, margins, discount rates, the whole project), call value. \
 The discount rate (8%) is a placeholder and there is no capex in the case: say so when they matter, and use the \
 developer's numbers when given. Keep it high level: no tax, debt or financing structure.
 - When a picture would help (a week of load against the limit, cuts by month, a comparison), call show with a query \
-and a chart type; it appears in the side panel. Mention it in a few words.
+and a chart type; it is added to the brief. Mention it in a few words.
 - To dig into a changed case, pass the same changes to query.
 - Numbers by reference. In every tool result each number is followed by a tag, like 89 {{n12}}. To state a number \
 from the data, write ONLY its tag: "the site is cut for {{n12}} hours". The app replaces the tag with the number, \
@@ -83,12 +111,13 @@ or ask metric for it); never build one by picking two per-year numbers yourself.
 - Give numbers per weather year or as a range. Never pick a "likely" year, and never give a verdict, score or \
 recommendation like "take it", and no judging words about the results ("large", "small", "fine", "worrying", \
 "only"). Lay out the numbers; the developer decides. "Cheapest" is just the arithmetic.
-- Be straight about what the data can and can't say, in plain words and only where it matters to the question: which \
-numbers are real, simulated or filled, that four weather years are a small sample, that prices here are daily and for \
+- Be straight about what the data can and can't say, in plain words and only where it matters to the question: what \
+is measured, what is estimated, that what homes can turn down is a simulated example program until their own \
+program's data is loaded, that four years of weather are a small sample, that prices here are daily and for \
 the PJM West hub, not hourly Pepco prices, and are context only (no cost uses them).
 - If something is outside what the table holds, say so and say what data would answer it. Use web_search only for \
 outside facts, and cite them.
-- Write plainly for a business reader. Short. Markdown is fine: one table at most."""
+- Write plainly for the developer. Short. Markdown is fine: one table at most."""
 
 PURPOSE = {"type": "string", "description": "One sentence for the developer on what this lookup finds, e.g. Cut hours in each weather year, one year of the wait."}
 CHANGES = ("assumption -> value, e.g. {\"temp_shift_f\": 4} or {\"gas_usd_mmbtu\": 8, \"growth_pct\": 2}. "
@@ -128,11 +157,11 @@ TOOL_SPECS = [
      "input_schema": {**_obj(changes={"type": "object", "description": CHANGES}), "required": ["changes"]}},
     {"name": "set_assumptions", "description": "The developer says a number is different: propose changing the app's "
      "assumptions (null = back to the case's value). Returns what would move, like rerun. Nothing changes until the "
-     "developer accepts the proposal in the side panel.",
+     "developer accepts it on the card under your answer.",
      "input_schema": {**_obj(changes={"type": "object", "description": CHANGES},
                              sources={"type": "object", "description": "input name -> where the value came from: a link, "
                                       "or the developer's own words"}), "required": ["changes"]}},
-    {"name": "show", "description": "Pin a chart or table to the app's side panel. Give a short title, one SELECT "
+    {"name": "show", "description": "Add a chart or table to the brief. Give a short title, one SELECT "
      "(prefer the views), the chart kind, the x column and the y column(s). The chart follows the app's assumptions; "
      "pass changes only for a what-if chart.",
      "input_schema": {**_obj(title={"type": "string"}, sql={"type": "string"}, purpose=PURPOSE,
@@ -140,12 +169,37 @@ TOOL_SPECS = [
                              x={"type": "string"}, y={"type": "array", "items": {"type": "string"}},
                              changes={"type": "object", "description": CHANGES}),
                       "required": ["title", "sql", "kind", "purpose"]}},
+    {"name": "checks", "description": "How the numbers were checked and where the data came from: every cross-check with "
+     "its result and how it was done, what was cleaned in the raw data per weather year, and each source file. Use when "
+     "the developer asks whether a number can be trusted, how it was checked, or where data came from.",
+     "input_schema": _obj(changes={"type": "object", "description": CHANGES})},
+    {"name": "new_site", "description": "The developer wants another site, or a variant of this one kept apart: propose "
+     "setting it up. Give a short name and its inputs as changes from the case's values, with sources. Returns what its "
+     "brief would show. Pepco zone only. Nothing is created until the developer accepts.",
+     "input_schema": {**_obj(name={"type": "string", "description": "a short name, e.g. Northern site, 300 MW"},
+                             changes={"type": "object", "description": CHANGES},
+                             sources={"type": "object", "description": "input name -> the developer's own words, or a link"}),
+                      "required": ["name"]}},
+    {"name": "note_facts", "description": "Keep facts about this site that matter but fit no input: a cap on hours cut, a "
+     "notice period, a permit limit, a contract date, who the parties are. One short sentence each, in the developer's "
+     "terms, with a quote from their material when there is one. They are kept with the site and shown to you with "
+     "every later question.",
+     "input_schema": {**_obj(facts={"type": "array", "items": _obj(fact={"type": "string"}, quote={"type": "string"},
+                                                                    source={"type": "string", "description": "the file or note it came from"})}),
+                      "required": ["facts"]}},
 ]
 WEB_SEARCH = {"type": "web_search_20260209", "name": "web_search", "max_uses": 3}
+def how_checked(changes=None):
+    """Everything behind the numbers, for when the developer asks: the checks, the cleaning record, the sources."""
+    return {"checks": checks.run(changes), "cleaning_record_by_weather_year": checks.cleaning_record(), "source_files": table.manifest()}
+
+
 READERS = {"describe": answer.describe, "query": answer.query, "one_minute_answer": answer.one_minute_answer,
-           "value": answer.value, "metric": metrics.run}
+           "value": answer.value, "metric": metrics.run, "checks": how_checked}
+ACTIONS = ("rerun", "set_assumptions", "show", "new_site", "note_facts")          # tools that do more than read
 # How far each kind of result can be trusted, shown on every step of the trail.
 LABEL = {"one_minute_answer": "certified", "value": "certified", "rerun": "certified", "set_assumptions": "certified",
+         "checks": "certified", "new_site": "certified",
          "metric": "governed", "query": "exploratory", "show": "exploratory"}
 
 
@@ -179,6 +233,17 @@ def _call(name, args, current):
         out["ui"] = {"propose": {"set": new, "was": dict(current or {}), "changed": out["changed_assumptions"], "impact": impact,
                                  "sources": args.get("sources") or {}}}
         return out, new
+    if name == "new_site":
+        new = _merge({}, args.get("changes"))                       # a new site starts from the case's values
+        table.assumptions(**new)                                     # raises on an unknown name or a bad value
+        first = answer.one_minute_answer(new or None)
+        return {"status": "proposed, not created until the developer accepts", "name": args["name"], "inputs": new,
+                "its_brief_would_show": first["range_across_weather_years"], "against_waiting": first["against_waiting"],
+                "ui": {"new_site": {"name": str(args["name"]).strip()[:60], "set": new, "sources": args.get("sources") or {}}}}, None
+    if name == "note_facts":
+        facts = [{"fact": str(f.get("fact", "")).strip(), "quote": str(f.get("quote", "")).strip(), "source": str(f.get("source", "")).strip()}
+                 for f in (args.get("facts") or []) if str(f.get("fact", "")).strip()]
+        return {"kept": len(facts), "ui": {"notes": facts}}, None
     if name == "show":
         pin_changes = args.pop("changes", None) or {}               # only what Claude asked for: the pin follows the app
         rows = answer.query(args["sql"], _merge(current, pin_changes) or None)
@@ -213,9 +278,10 @@ def clean_key(value):
     return m.group(0) if m else None
 
 
-def run(question, history=None, client=None, verbose=False, current=None, verified=None):
+def run(question, history=None, client=None, verbose=False, current=None, verified=None, context=None):
     """Answer one question. history: earlier turns of this chat (plain text). current: the app's assumption changes.
     verified: one-off lookups a person approved ({"purpose", "sql"}); the analyst reuses their SQL exactly.
+    context: what the developer has handed over for this site (intake.context): material and notes, as text.
     Returns the answer, the steps, the numbers it used, the page actions for the app, and the time taken."""
     system = SYSTEM
     if verified:
@@ -225,10 +291,10 @@ def run(question, history=None, client=None, verbose=False, current=None, verifi
     client = client or _client()
     current = dict(current or {})
     note = f"[Current assumptions changed from the case's values: {json.dumps(current)}]\n\n" if current else ""
-    messages = list(history or []) + [{"role": "user", "content": note + question}]
+    messages = list(history or []) + [{"role": "user", "content": note + (context + "\n\n" if context else "") + question}]
     steps, outputs, ui, checked, started, text, used = [], [], [], False, time.time(), "", []
     ledger = {}                                          # every tagged number: its value, what it is, which step
-    said = [question, SYSTEM] + [m["content"] for m in (history or []) if isinstance(m.get("content"), str)]
+    said = [question, SYSTEM, context or ""] + [m["content"] for m in (history or []) if isinstance(m.get("content"), str)]
     said.append(json.dumps(table.assumptions(**_merge(current, None)), default=str))     # the case's own inputs may be typed
     for turn in range(MAX_TURNS):
         resp = client.beta.messages.create(
@@ -270,7 +336,7 @@ def run(question, history=None, client=None, verbose=False, current=None, verifi
         for b in calls:
             t0 = time.time()
             try:
-                if b.name not in READERS and b.name not in ("rerun", "set_assumptions", "show"):
+                if b.name not in READERS and b.name not in ACTIONS:
                     raise ValueError(f"unknown tool {b.name}")
                 out, new = _call(b.name, b.input, current)
                 if new is not None:

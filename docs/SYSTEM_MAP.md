@@ -49,8 +49,9 @@ developer's Accept changes an input. The dashed box is optional: without it, the
    this layer does arithmetic.
 5. **Two readers.** The standard brief is written by code. The analyst is Claude, and it can only ask this layer for
    numbers.
-6. **The app and the developer.** Five pages. The developer reads, asks, accepts or rejects proposals, and rates
-   answers.
+6. **The app and the developer.** Four pages: Sites, Set up, Brief and Ask. The developer hands over what they have,
+   reads, asks, accepts or rejects what is suggested, and rates answers. Everything behind the numbers is one link
+   away, off the menu.
 
 ---
 
@@ -87,30 +88,30 @@ with a hand-typed number or a made-up tag goes back once before anyone sees it.*
 
 **Why the tags matter.** A language model can misremember a number or add wrongly. Here it never writes a number from
 the data. It writes a tag such as `{{n12}}`, and code swaps in the real value and records which step produced it.
-That record is what the app shows under each answer as "Where each number came from".
+That record sits folded under each answer, in "How this was worked out".
 
 **The label on every step of the trail**
 
 | Label | What it means |
 |---|---|
-| From the brief's own code | The same code that writes the standard brief. The most trusted. |
-| Named metric | A lookup from the metric dictionary, with one written definition. |
-| Verified lookup | A one-off question a person approved, reused word for word. |
-| One-off lookup | A question Claude wrote itself. The least certain, and labelled so. |
+| The brief's own calculation | The same code that writes the standard brief. The most trusted. |
+| A standard figure, defined once | A lookup from the metric dictionary, with one written definition. |
+| A lookup a person approved | A one-off question a person approved, reused word for word. |
+| A one-off lookup | A question Claude wrote itself. The least certain, and labelled so. |
 
 ---
 
 ## What Claude is actually told
 
-Claude is given five pieces of text. None of them contains data. Numbers only ever arrive as tool results, in step 5
-of chart 3.
+Claude is given six pieces of text. None of them contains the analysis data. Its numbers only ever arrive as tool
+results, in step 5 of chart 3.
 
 ### 1. The rulebook
 
 *Sent with every question · `flexconnect/analyst.py`, `SYSTEM`*
 
 Programmers call this the system prompt. It says who Claude is working for, which tool to use for which kind of
-question, and what it must never do. Four parts carry most of the weight.
+question, and what it must never do. Five parts carry most of the weight.
 
 Who it is working for:
 
@@ -120,6 +121,21 @@ constrained load zone now, on a flexible connection, instead of waiting about 4 
 upgrade. In any hour where zone load + the site would exceed the zone's limit, the site must cut its
 grid draw by the excess. Enrolled homes (HVAC, EV chargers, water heaters) can turn down up to 4
 hours a day to take some of that cut; the rest is covered by onsite backup or by pausing compute.
+```
+
+Who it is talking to, and how:
+
+```text
+Who you are talking to: the developer. They know their business well (sites, utilities, power
+contracts, generators, what an hour of lost compute costs) and they want help deciding, not a lesson
+in analysis. Talk like a trusted colleague:
+- Use their words: "your site", "hours cut", "homes", "backup generators", "pausing compute", "the
+  upgrade". Say "in a year with weather like 2024", not "the 2024 weather year".
+- Give the answer, not the method. Do not mention tools, tags, metrics, queries, tables or checks,
+  and do not describe the steps you took, unless they ask how something was worked out, where it
+  came from or whether it can be trusted. Then explain it plainly: the rule first, then one example
+  from their own numbers.
+- Keep it short: a few lines and at most one small table. No headings on a short answer.
 ```
 
 Numbers by reference:
@@ -139,10 +155,10 @@ Propose, never apply:
 
 ```text
 When the developer tells you a number IS different ("the limit is 5,600", "our margin is $300", "use
-10%"), call set_assumptions. That only proposes the change: say you have proposed it and the
-developer can accept it in the panel. Never say it is changed or now in effect. A hypothetical
-("what if...") is rerun, not set_assumptions. To go back to the case's value, propose null. When a
-value comes from the web, pass its link in sources so the input keeps its source.
+10%"), call set_assumptions. That only proposes the change: say you have suggested it and they can
+accept it on the card below. Never say it is changed or now in effect. A hypothetical ("what if...")
+is rerun, not set_assumptions. To go back to the case's value, propose null. When a value comes from
+the web, pass its link in sources so the input keeps its source.
 ```
 
 No verdicts:
@@ -164,6 +180,17 @@ upgrade. In any hour where zone load + the site would exceed the zone's limit, t
 grid draw by the excess. Enrolled homes (HVAC, EV chargers, water heaters) can turn down up to 4
 hours a day to take some of that cut; the rest is covered by onsite backup or by pausing compute.
 
+Who you are talking to: the developer. They know their business well (sites, utilities, power
+contracts, generators, what an hour of lost compute costs) and they want help deciding, not a lesson
+in analysis. Talk like a trusted colleague:
+- Use their words: "your site", "hours cut", "homes", "backup generators", "pausing compute", "the
+  upgrade". Say "in a year with weather like 2024", not "the 2024 weather year".
+- Give the answer, not the method. Do not mention tools, tags, metrics, queries, tables or checks,
+  and do not describe the steps you took, unless they ask how something was worked out, where it
+  came from or whether it can be trusted. Then explain it plainly: the rule first, then one example
+  from their own numbers.
+- Keep it short: a few lines and at most one small table. No headings on a short answer.
+
 Everything you know comes from one hourly table (call describe to see it). Per hour it connects real
 temperature, real zone load, home load by device (modeled from the real homes' share and a fitted
 weather model), what homes could turn down (simulated), the limit, what the site must do, and the
@@ -176,9 +203,13 @@ How you answer:
   happens, not with a judgment.
 - For any other number, use metric: name the metrics, how to break them down (by) and any filters
   (where). It runs the same definition every time. Use query (free SQL) only when no named metric
-  can express the question; start from the views (yearly, monthly, daily, by_hour, year1), give it a
-  one-sentence purpose, and say in your answer that it was a one-off lookup. Query hours directly
-  only for the whole wait.
+  can express the question; start from the views (yearly, monthly, daily, by_hour, year1) and give
+  it a one-sentence purpose. Query hours directly only for the whole wait.
+- When they ask what a number means or how it is worked out, call describe: it holds each number's
+  definition, what it rests on and the rules applied to every hour. Explain it in plain words.
+- When they ask whether the numbers can be trusted, how they were checked or where the data came
+  from, call checks and tell them what was checked and what it found, in plain words. Otherwise
+  leave the checks out of your answers.
 - For any "what if" (hotter or colder weather, load growth, gas prices, a bigger or smaller home
   program, other costs, a different limit or site size), find the assumption that expresses it
   (describe lists them with notes) and call rerun. Report what moved, per weather year. If the
@@ -186,16 +217,29 @@ How you answer:
   web_search, say where it came from, then rerun with it. If no assumption can express the question,
   say so plainly rather than stretching one.
 - When the developer tells you a number IS different ("the limit is 5,600", "our margin is $300",
-  "use 10%"), call set_assumptions. That only proposes the change: say you have proposed it and the
-  developer can accept it in the panel. Never say it is changed or now in effect. A hypothetical
+  "use 10%"), call set_assumptions. That only proposes the change: say you have suggested it and
+  they can accept it on the card below. Never say it is changed or now in effect. A hypothetical
   ("what if...") is rerun, not set_assumptions. To go back to the case's value, propose null. When a
   value comes from the web, pass its link in sources so the input keeps its source.
+- Material from the developer. They may hand over anything they have, in any form (an offer letter,
+  emails, notes, a pasted spreadsheet). It arrives in a block marked "From the developer". Read all
+  of it and never ask them to reformat it or fill in a form. For each fact that fits an input,
+  propose it with set_assumptions in ONE call, and in sources give their own words for each input (a
+  short quote, and the file it came from). For each fact that matters but fits no input (a cap on
+  hours cut, a notice period, a permit limit, a date, who the parties are), keep it with note_facts,
+  and put it in perspective with the other tools: say what the analysis shows against it, such as
+  the hours cut in each year against a cap in the offer. Then say in two or three lines what the
+  analysis is still assuming because nothing was given. If something is ambiguous, say how you read
+  it.
+- Another site. When they want to look at a different site, or a variant of this one kept apart,
+  call new_site with a short name and its inputs. This build covers the Pepco zone only: for a site
+  in another zone, say so plainly and do not propose it. Nothing is created until they accept.
 - For money questions (what it's worth, NPV, cost per MWh, margins, discount rates, the whole
   project), call value. The discount rate (8%) is a placeholder and there is no capex in the case:
   say so when they matter, and use the developer's numbers when given. Keep it high level: no tax,
   debt or financing structure.
 - When a picture would help (a week of load against the limit, cuts by month, a comparison), call
-  show with a query and a chart type; it appears in the side panel. Mention it in a few words.
+  show with a query and a chart type; it is added to the brief. Mention it in a few words.
 - To dig into a changed case, pass the same changes to query.
 - Numbers by reference. In every tool result each number is followed by a tag, like 89 {{n12}}. To
   state a number from the data, write ONLY its tag: "the site is cut for {{n12}} hours". The app
@@ -213,12 +257,13 @@ How you answer:
   "fine", "worrying", "only"). Lay out the numbers; the developer decides. "Cheapest" is just the
   arithmetic.
 - Be straight about what the data can and can't say, in plain words and only where it matters to the
-  question: which numbers are real, simulated or filled, that four weather years are a small sample,
-  that prices here are daily and for the PJM West hub, not hourly Pepco prices, and are context only
-  (no cost uses them).
+  question: what is measured, what is estimated, that what homes can turn down is a simulated
+  example program until their own program's data is loaded, that four years of weather are a small
+  sample, that prices here are daily and for the PJM West hub, not hourly Pepco prices, and are
+  context only (no cost uses them).
 - If something is outside what the table holds, say so and say what data would answer it. Use
   web_search only for outside facts, and cite them.
-- Write plainly for a business reader. Short. Markdown is fine: one table at most.
+- Write plainly for the developer. Short. Markdown is fine: one table at most.
 ```
 
 </details>
@@ -232,13 +277,16 @@ Each tool has a name and a description. Claude chooses a tool by reading the des
 | Tool | In plain words | Label on the trail |
 |---|---|---|
 | `describe` | What is in the data: every column and its source, the gaps that were filled, the inputs and the metric dictionary | none |
-| `metric` | Look up a named metric, broken down or filtered as asked. The normal way to get a number | named metric |
-| `query` | A free-form, read-only lookup for what no named metric covers | one-off lookup, or verified lookup if a person approved it |
-| `one_minute_answer` | The developer's main question, answered the same way every time | from the brief's own code |
-| `value` | The money: cost by resource, cost per MWh, and connecting now against waiting | from the brief's own code |
-| `rerun` | What if? The numbers before and after a change. It changes nothing in the app | from the brief's own code |
-| `set_assumptions` | The developer says a number is different. This proposes the change as a card with Accept and Reject | from the brief's own code |
-| `show` | Pins a chart or table into the brief | one-off lookup |
+| `metric` | Look up a named metric, broken down or filtered as asked. The normal way to get a number | a standard figure, defined once |
+| `query` | A free-form, read-only lookup for what no named metric covers | a one-off lookup, or a lookup a person approved |
+| `one_minute_answer` | The developer's main question, answered the same way every time | the brief's own calculation |
+| `value` | The money: cost by resource, cost per MWh, and connecting now against waiting | the brief's own calculation |
+| `rerun` | What if? The numbers before and after a change. It changes nothing in the app | the brief's own calculation |
+| `set_assumptions` | The developer says a number is different. This proposes the change as a card with Accept and Reject | the brief's own calculation |
+| `show` | Adds a chart or table to the brief | a one-off lookup |
+| `checks` | How the numbers were checked, what was tidied in the raw data and where each source came from. Only when the developer asks | the brief's own calculation |
+| `new_site` | Proposes setting up another site with its inputs, as a card with Accept and Reject | the brief's own calculation |
+| `note_facts` | Keeps a fact from the developer's material that matters but fits no input, such as a cap on cut hours | none |
 | `web_search` | Outside facts, with links. At most 3 searches per answer | none |
 
 <details>
@@ -300,16 +348,41 @@ what moved and when the cuts now happen. Does not change the app.
 
 ```text
 The developer says a number is different: propose changing the app's assumptions (null = back to the
-case's value). Returns what would move, like rerun. Nothing changes until the developer accepts the
-proposal in the side panel.
+case's value). Returns what would move, like rerun. Nothing changes until the developer accepts it
+on the card under your answer.
 ```
 
 **`show`**
 
 ```text
-Pin a chart or table to the app's side panel. Give a short title, one SELECT (prefer the views), the
-chart kind, the x column and the y column(s). The chart follows the app's assumptions; pass changes
-only for a what-if chart.
+Add a chart or table to the brief. Give a short title, one SELECT (prefer the views), the chart
+kind, the x column and the y column(s). The chart follows the app's assumptions; pass changes only
+for a what-if chart.
+```
+
+**`checks`**
+
+```text
+How the numbers were checked and where the data came from: every cross-check with its result and how
+it was done, what was cleaned in the raw data per weather year, and each source file. Use when the
+developer asks whether a number can be trusted, how it was checked, or where data came from.
+```
+
+**`new_site`**
+
+```text
+The developer wants another site, or a variant of this one kept apart: propose setting it up. Give a
+short name and its inputs as changes from the case's values, with sources. Returns what its brief
+would show. Pepco zone only. Nothing is created until the developer accepts.
+```
+
+**`note_facts`**
+
+```text
+Keep facts about this site that matter but fit no input: a cap on hours cut, a notice period, a
+permit limit, a contract date, who the parties are. One short sentence each, in the developer's
+terms, with a quote from their material when there is one. They are kept with the site and shown to
+you with every later question.
 ```
 
 </details>
@@ -325,7 +398,25 @@ Verified lookups (a person approved these; when a question matches one, call que
 - <what the lookup finds>: <the saved SQL>
 ```
 
-### 4. A note on the current inputs
+### 4. What the developer handed over
+
+*Put in front of the question whenever the site has material or kept facts · `flexconnect/intake.py`, `context()`*
+
+Whatever was pasted or uploaded for the site, as plain text, plus the facts already kept from it. The example is a
+few lines from a made-up utility letter.
+
+```text
+From the developer, about this site:
+
+--- Pasted notes ---
+The zone can carry a firm 5,600 MW until the upgrade is built. Curtailment is capped at 100 hours a
+year, with two hours' notice.
+
+Facts already kept for this site:
+- Cuts are capped at 100 hours a year (their words: "capped at 100 hours a year")
+```
+
+### 5. A note on the current inputs
 
 *Put in front of the question only when an input differs from the case · `flexconnect/analyst.py`, `run()`*
 
@@ -337,7 +428,7 @@ So that Claude knows what the developer has already changed. The example shows a
 Why is 2024 worse than 2022?
 ```
 
-### 5. The correction
+### 6. The correction
 
 *Sent only when the check in step 7 finds a problem, and only once · `flexconnect/analyst.py`, `run()`*
 
@@ -418,8 +509,8 @@ lookup is kept, so the same question gets the same lookup next time.*
 
 | Kind | Passed | What it proves |
 |---|---|---|
-| Offline tests | 56 of 56 | No AI involved. Energy adds up in every hour, each named metric matches a direct calculation, a typed number or made-up tag is caught, and the analyst cannot apply a change. |
-| Live questions | 14 of 14 | Real questions to the real analyst, traps included, plus every test learned from feedback. |
+| Offline tests | 59 of 59 | No AI involved. Energy adds up in every hour, each named metric matches a direct calculation, a typed number or made-up tag is caught, and the analyst cannot apply a change. |
+| Live questions | 18 of 18 | Real questions to the real analyst, traps included, plus every test learned from feedback. |
 | Golden questions | 8 of 8 | Every metric for every weather year has a certified answer, 40 in all. Each run asks 8 of them. |
 | Agent SDK questions | 3 of 3 | A known answer, a follow-up that relies on the saved conversation, and a change that must be proposed, not applied. |
 

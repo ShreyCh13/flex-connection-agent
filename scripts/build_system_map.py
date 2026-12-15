@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from flexconnect import analyst, brief, metrics, table          # noqa: E402
+from flexconnect import analyst, brief, intake, metrics, table  # noqa: E402
 from flexconnect import sdk_runtime as sdk                      # noqa: E402
 
 DOCS, CHARTS = ROOT / "docs", ROOT / "docs" / "system-map"
@@ -31,7 +31,7 @@ N_METRICS = len(metrics.dictionary()["metrics"])
 CHECKS = B["checks"]
 N_CHECKS, N_PASS = len(CHECKS), sum(c["status"] == "pass" for c in CHECKS)
 N_REVIEW = N_CHECKS - N_PASS
-CUT = {y: B["per_year"][y]["Cut hours"] for y in B["per_year"]}
+CUT = {y: B["per_year"][y]["Hours cut"] for y in B["per_year"]}
 WORST, MILDEST = max(CUT, key=CUT.get), min(CUT, key=CUT.get)
 _gaps = next((c["detail"] for c in CHECKS if "spikes and gaps" in c["name"]), "")
 FILLED = (re.search(r"([\d,]+ of [\d,]+) hours were missing", _gaps) or [None, "Some"])[1]
@@ -121,9 +121,9 @@ def whole_system():
     b.append(box(40, yA, 390, hA, "data", "Public data (real)",
                  ["Zone load, every hour, 2022 to 2025 (EIA-930)", "Temperature, every hour (NOAA, Reagan airport)",
                   "Homes' share of load, and daily prices (EIA)"], "scripts/fetch_*.py"))
-    b.append(box(470, yA, 390, hA, "data", "A home program's own data (optional)",
-                 ["How much enrolled homes can turn down, by month", "and hour. Arrives as an uploaded file or over a",
-                  "live connection (MCP)"], "connectors.py · home_program_server.py", dashed=True))
+    b.append(box(470, yA, 390, hA, "data", "Whatever the developer hands over (optional)",
+                 ["The utility's offer, emails, notes, spreadsheets, in any", "shape. Also a home program's own data, by file or",
+                  "over a live connection (MCP)"], "intake.py · connectors.py", dashed=True))
     b.append(box(40, yB, 390, hB, "code", "Fetch once, clean, save",
                  ["Missing hours are filled and flagged. Every fix", "is listed on the cleaning record"], "data/*.parquet"))
     b.append(box(470, yB, 390, hB, "person", "Site inputs",
@@ -144,11 +144,11 @@ def whole_system():
     b.append(box(40, yE, 390, hE, "code", "Standard brief",
                  ["Written by code: no AI in these numbers.", "Same sections for any site; a new version per change"], "brief.py"))
     b.append(box(470, yE, 390, hE, "ai", "Analyst agent (Claude)",
-                 ["Chooses tools and explains results in plain English.", "Proposes input changes; never applies them"],
+                 ["Answers in the developer's words and reads what is", "handed over. Suggests changes; never applies them"],
                  "analyst.py · sdk_runtime.py"))
-    b.append(box(40, yF, 560, hF, "code", "The app: Sites · Set up · Brief · Ask · Data and checks",
-                 ["The brief fills the page; the analyst is docked beside every page.",
-                  "Each answer shows its trail and where every number came from"], "app.py · views/"))
+    b.append(box(40, yF, 560, hF, "code", "The app: Sites · Set up · Brief · Ask",
+                 ["The brief opens on the two options; the analyst stays beside every page.",
+                  "The working is folded away. Sources and checks are one link away"], "app.py · views/"))
     b.append(box(630, yF, 230, hF, "code", "Learning loop",
                  ["Thumbs-down becomes a test;", "thumbs-up keeps a lookup"], "feedback.py · evals.py"))
     b.append(box(40, yG, 820, hG, "person", "The developer",
@@ -156,7 +156,7 @@ def whole_system():
                   "No verdict is given: the decision stays here"]))
     mid = (yB + yG) // 2
     a = [arrow(f"M235 {yA + hA}V{yB}"), lab(244, yB - 11, "downloaded once"),
-         arrow(f"M665 {yA + hA}V{yB}"), lab(674, yB - 11, "checked on the way in"),
+         arrow(f"M665 {yA + hA}V{yB}"), lab(674, yB - 11, "read, suggested, then accepted"),
          arrow(f"M235 {yB + hB}V{yC}"),
          arrow(f"M665 {yB + hB}V{yC}"), lab(674, yC - 11, "any change reruns every row"),
          arrow(f"M450 {yC + hC}V{yD}"),
@@ -215,14 +215,14 @@ def one_question():
         b.append(box(lane[0], r[row], lane[1], h, kind, title, lines, file))
 
     put(P, 0, "person", "1 · Asks a question", ["“Why is 2024 worse than 2022?”", "Typed in the chat beside any page"], "views/common.py")
-    put(C, 0, "code", "2 · Packs the message", ["Rulebook + approved lookups + current inputs", "+ the chat so far + the question"], "analyst.py · run()")
+    put(C, 0, "code", "2 · Packs the message", ["Rulebook + approved lookups + current inputs +", "what was handed over + the chat + the question"], "analyst.py · run()")
     put(A, 0, "ai", "3 · Decides the next move", ["Ask a tool for a number, or", "write the answer"], f"model: {MODEL}")
-    put(C, 1, "code", "4 · Runs the tool", ["metric, rerun, value, query and four more.", "Code does all the maths; Claude does none"], "metrics.py · answer.py")
+    put(C, 1, "code", "4 · Runs the tool", [f"metric, rerun, value, query and {len(analyst.TOOL_SPECS) - 4} more.", "Code does all the maths; Claude does none"], "metrics.py · answer.py")
     put(C, 2, "code", "5 · Tags every number in the result", ["89 is sent back as 89 {{n12}}. The tag", "remembers which step produced it"], "refs.py · tag()")
     put(A, 3, "ai", "6 · Writes the answer", ["“The site is cut for {{n12}}", "hours.” Tags only, no numbers"], "rule: numbers by reference")
     put(C, 3, "code", "7 · Checks the draft", ["A number typed by hand? A made-up tag?", "If so, it goes back once with the reason"], "refs.py · problems()")
     put(C, 4, "code", "8 · Fills in the numbers", ["{{n12}} becomes 89. Each number keeps a note", "of what it is and which step it came from"], "refs.py · fill()")
-    put(P, 4, "person", "9 · Sees the answer", ["With “How it got there” and", "“Where each number came from”"], "views/common.py · chat()")
+    put(P, 4, "person", "9 · Sees the answer", ["In plain words. The working is", "folded underneath, for the curious"], "views/common.py · chat()")
     put(P, 5, "person", "10 · Decides", ["Accepts or rejects a proposal;", "thumbs up or down on the answer"])
     put(C, 5, "code", "11 · Saves the input, rebuilds the brief", ["The input keeps its source. The brief gets", "a new version and says what changed"], "sites.py · brief.py")
     mid = lambda row: r[row] + h // 2                                        # noqa: E731
@@ -325,13 +325,16 @@ SYSTEM = analyst.SYSTEM
 _rules = [ln[2:] for ln in SYSTEM.split("\n") if ln.startswith("- ")]
 rule = lambda start: next(r for r in _rules if r.startswith(start))          # noqa: E731
 PLAIN = {"describe": ("What is in the data: every column and its source, the gaps that were filled, the inputs and the metric dictionary", "none"),
-         "metric": ("Look up a named metric, broken down or filtered as asked. The normal way to get a number", "named metric"),
-         "query": ("A free-form, read-only lookup for what no named metric covers", "one-off lookup, or verified lookup if a person approved it"),
-         "one_minute_answer": ("The developer's main question, answered the same way every time", "from the brief's own code"),
-         "value": ("The money: cost by resource, cost per MWh, and connecting now against waiting", "from the brief's own code"),
-         "rerun": ("What if? The numbers before and after a change. It changes nothing in the app", "from the brief's own code"),
-         "set_assumptions": ("The developer says a number is different. This proposes the change as a card with Accept and Reject", "from the brief's own code"),
-         "show": ("Pins a chart or table into the brief", "one-off lookup")}
+         "metric": ("Look up a named metric, broken down or filtered as asked. The normal way to get a number", "a standard figure, defined once"),
+         "query": ("A free-form, read-only lookup for what no named metric covers", "a one-off lookup, or a lookup a person approved"),
+         "one_minute_answer": ("The developer's main question, answered the same way every time", "the brief's own calculation"),
+         "value": ("The money: cost by resource, cost per MWh, and connecting now against waiting", "the brief's own calculation"),
+         "rerun": ("What if? The numbers before and after a change. It changes nothing in the app", "the brief's own calculation"),
+         "set_assumptions": ("The developer says a number is different. This proposes the change as a card with Accept and Reject", "the brief's own calculation"),
+         "show": ("Adds a chart or table to the brief", "a one-off lookup"),
+         "checks": ("How the numbers were checked, what was tidied in the raw data and where each source came from. Only when the developer asks", "the brief's own calculation"),
+         "new_site": ("Proposes setting up another site with its inputs, as a card with Accept and Reject", "the brief's own calculation"),
+         "note_facts": ("Keeps a fact from the developer's material that matters but fits no input, such as a cap on cut hours", "none")}
 assert set(PLAIN) == {t["name"] for t in analyst.TOOL_SPECS}, "the tools in analyst.py changed: update PLAIN"
 
 
@@ -407,8 +410,9 @@ developer's Accept changes an input. The dashed box is optional: without it, the
    this layer does arithmetic.
 5. **Two readers.** The standard brief is written by code. The analyst is Claude, and it can only ask this layer for
    numbers.
-6. **The app and the developer.** Five pages. The developer reads, asks, accepts or rejects proposals, and rates
-   answers.
+6. **The app and the developer.** Four pages: Sites, Set up, Brief and Ask. The developer hands over what they have,
+   reads, asks, accepts or rejects what is suggested, and rates answers. Everything behind the numbers is one link
+   away, off the menu.
 
 ---
 
@@ -445,34 +449,38 @@ with a hand-typed number or a made-up tag goes back once before anyone sees it.*
 
 **Why the tags matter.** A language model can misremember a number or add wrongly. Here it never writes a number from
 the data. It writes a tag such as `{{{{n12}}}}`, and code swaps in the real value and records which step produced it.
-That record is what the app shows under each answer as "Where each number came from".
+That record sits folded under each answer, in "How this was worked out".
 
 **The label on every step of the trail**
 
 | Label | What it means |
 |---|---|
-| From the brief's own code | The same code that writes the standard brief. The most trusted. |
-| Named metric | A lookup from the metric dictionary, with one written definition. |
-| Verified lookup | A one-off question a person approved, reused word for word. |
-| One-off lookup | A question Claude wrote itself. The least certain, and labelled so. |
+| The brief's own calculation | The same code that writes the standard brief. The most trusted. |
+| A standard figure, defined once | A lookup from the metric dictionary, with one written definition. |
+| A lookup a person approved | A one-off question a person approved, reused word for word. |
+| A one-off lookup | A question Claude wrote itself. The least certain, and labelled so. |
 
 ---
 
 ## What Claude is actually told
 
-Claude is given five pieces of text. None of them contains data. Numbers only ever arrive as tool results, in step 5
-of chart 3.
+Claude is given six pieces of text. None of them contains the analysis data. Its numbers only ever arrive as tool
+results, in step 5 of chart 3.
 
 ### 1. The rulebook
 
 *Sent with every question · `flexconnect/analyst.py`, `SYSTEM`*
 
 Programmers call this the system prompt. It says who Claude is working for, which tool to use for which kind of
-question, and what it must never do. Four parts carry most of the weight.
+question, and what it must never do. Five parts carry most of the weight.
 
 Who it is working for:
 
 {quoted(SYSTEM.split(chr(10) + chr(10))[0])}
+
+Who it is talking to, and how:
+
+{quoted(SYSTEM.split(chr(10) + chr(10))[1])}
 
 Numbers by reference:
 
@@ -521,7 +529,16 @@ Verified lookups (a person approved these; when a question matches one, call que
 - <what the lookup finds>: <the saved SQL>
 ```
 
-### 4. A note on the current inputs
+### 4. What the developer handed over
+
+*Put in front of the question whenever the site has material or kept facts · `flexconnect/intake.py`, `context()`*
+
+Whatever was pasted or uploaded for the site, as plain text, plus the facts already kept from it. The example is a
+few lines from a made-up utility letter.
+
+{quoted(intake.context({"materials": [{"name": "Pasted notes", "text": "The zone can carry a firm 5,600 MW until the upgrade is built. Curtailment is capped at 100 hours a year, with two hours' notice."}], "notes": [{"fact": "Cuts are capped at 100 hours a year", "quote": "capped at 100 hours a year"}]}))}
+
+### 5. A note on the current inputs
 
 *Put in front of the question only when an input differs from the case · `flexconnect/analyst.py`, `run()`*
 
@@ -533,7 +550,7 @@ So that Claude knows what the developer has already changed. The example shows a
 Why is 2024 worse than 2022?
 ```
 
-### 5. The correction
+### 6. The correction
 
 *Sent only when the check in step 7 finds a problem, and only once · `flexconnect/analyst.py`, `run()`*
 

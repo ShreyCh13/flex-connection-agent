@@ -1,13 +1,14 @@
 """
 app.py - the shell. Run:  .venv/bin/streamlit run app.py
 
-Pages follow the developer's workflow, and the analyst is docked beside every one:
-  Sites            every offer being looked at
-  Set up           the intake: inputs with their sources, your own files, proposals waiting for you
-  Brief            the standard output, built by code: the answer before anyone asks
-  Ask              the analyst at full width
-  Data and checks  sources, the cleaning record, the metric dictionary, every check, the tests
-No verdicts anywhere: numbers per weather year and as ranges; the developer decides.
+Built for a data center developer: someone who knows sites, utilities and power contracts, is not an analyst, and
+wants help deciding. The pages use their words and keep the working out of sight.
+  Sites    every offer being looked at
+  Set up   hand over whatever you have, in any shape; the analyst suggests what to set and you accept
+  Brief    the standard output, built by code: the two options side by side, before anyone asks
+  Ask      the analyst at full width (it is also docked beside every page)
+Behind the numbers (sources, definitions, checks, tests) is off the menu, one link away at the foot of each page.
+No verdicts anywhere: numbers per year of weather and as ranges; the developer decides.
 """
 import importlib
 import os
@@ -19,7 +20,8 @@ import streamlit as st
 
 # Streamlit Cloud reruns app.py after a git pull but keeps old copies of our modules in memory: reload changed ones.
 for _name in ("flexconnect.data", "flexconnect.engine", "flexconnect.homes", "flexconnect.table", "flexconnect.metrics",
-              "flexconnect.answer", "flexconnect.checks", "flexconnect.brief", "flexconnect.sites", "flexconnect.analyst",
+              "flexconnect.refs", "flexconnect.feedback", "flexconnect.intake", "flexconnect.answer", "flexconnect.checks",
+              "flexconnect.brief", "flexconnect.sites", "flexconnect.analyst",
               "views.common", "views.sites_page", "views.setup_page", "views.brief_page", "views.ask_page", "views.data_page"):
     _mod = sys.modules.get(_name)
     if _mod and getattr(_mod, "_loaded_at", 0) < Path(_mod.__file__).stat().st_mtime:
@@ -50,12 +52,13 @@ common.PAGES.update(
     setup=st.Page(setup_page.render, title="Set up", url_path="setup", icon=":material/tune:"),
     brief=st.Page(brief_page.render, title="Brief", url_path="brief", icon=":material/description:", default=True),
     ask=st.Page(ask_page.render, title="Ask", url_path="ask", icon=":material/chat:"),
-    data=st.Page(data_page.render, title="Data and checks", url_path="data", icon=":material/fact_check:"))
+    data=st.Page(data_page.render, title="Behind the numbers", url_path="behind", icon=":material/fact_check:", visibility="hidden"))
 page = st.navigation(list(common.PAGES.values()), position="top")
 
 s, a = common.site(), common.assumptions()
 head, pick = st.columns([3, 1])
-head.markdown(f"#### {s['name']} · {data.ZONE_NAMES.get(s['zone'], s['zone'])} · {a['dc_mw']:g} MW · limit {a['limit_mw']:,.0f} MW")
+head.markdown(f"#### {s['name']}")
+head.caption(f"{a['dc_mw']:g} MW site · {data.ZONE_NAMES.get(s['zone'], s['zone'])} · zone limit {a['limit_mw']:,.0f} MW · {a['wait_years']:g}-year wait for the upgrade")
 names = {x["id"]: x["name"] for x in ss.all_sites}
 chosen = pick.selectbox("Site", list(names), index=list(names).index(ss.site_id), format_func=names.get, label_visibility="collapsed")
 if chosen != ss.site_id:
@@ -63,3 +66,6 @@ if chosen != ss.site_id:
     st.rerun()
 
 page.run()
+if page is not common.PAGES["data"]:
+    st.divider()
+    common.behind_link()
