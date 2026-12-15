@@ -7,13 +7,14 @@ Test:  npx @modelcontextprotocol/inspector .venv/bin/python mcp_server.py
 """
 from mcp.server.mcpserver import MCPServer   # mcp 2.x
 
-from flexconnect import answer
+from flexconnect import answer, brief, checks, metrics
 
 mcp = MCPServer("flexconnect")
 
 # Each function's docstring becomes the tool description.
-for fn in (answer.describe, answer.query, answer.one_minute_answer, answer.rerun, answer.value):
-    mcp.tool()(fn)
+for fn in (answer.describe, metrics.run, answer.query, answer.one_minute_answer, answer.rerun, answer.value, answer.events,
+           brief.build, checks.run):
+    mcp.tool(name={"run": "metric" if fn is metrics.run else "checks", "build": "brief"}.get(fn.__name__, fn.__name__))(fn)
 
 if __name__ == "__main__":
     mcp.run()

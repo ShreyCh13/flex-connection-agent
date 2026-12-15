@@ -15,7 +15,7 @@ import re
 
 import pandas as pd
 
-from . import data, table
+from . import data, metrics, table
 
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
@@ -33,8 +33,9 @@ def describe(changes=None):
                   "how": "each real weather year is replayed as a year of the wait; zone load keeps that year's hourly "
                          "shape, rescaled to 2025 total energy (plus growth_pct per wait year)"},
         "table": "hours: one row per weather_year x wait_year x hour (365 x 24 per year; Feb 29 dropped; hour-ending EST)",
-        "views": {**table.VIEW_NOTES, "note": "Prefer the views. Read hours directly only for the whole wait or a "
-                                              "column the views lack."},
+        "metric_dictionary": metrics.catalog(),
+        "views": {**table.VIEW_NOTES, "note": "For free SQL only. Prefer the metric tool; read hours directly only for "
+                                              "the whole wait or a column the views lack."},
         "columns": {c: f"[{tag}] {meaning}" if tag else meaning for c, (tag, meaning) in table.COLUMNS.items()},
         "sources": table.SOURCES,
         "gaps_by_weather_year": table.data_gaps(),
@@ -61,7 +62,8 @@ def query(sql, changes=None):
     df, cut = table.sql(sql, a)
     num = df.select_dtypes("number").columns
     df[num] = df[num].round(2)
-    out = {"rows": df.head(200).astype({c: str for c in df.columns if c not in num}).to_dict("records"), "row_count": len(df)}
+    out = {"label": "exploratory: one-off SQL, not a named metric",
+           "rows": df.head(200).astype({c: str for c in df.columns if c not in num}).to_dict("records"), "row_count": len(df)}
     if cut:
         out["note"] = f"showing 200 of {len(df)} rows; aggregate or add LIMIT"
     if re.search(r"\bhours\b", sql, re.I) and "wait_year" not in sql.lower():   # the 4x trap, flagged in code
@@ -239,3 +241,24 @@ def value(changes=None):
                                        f"{life} years (flexible-connection costs in the first {wait}); the waiting path is the "
                                        f"same project started {wait} years later. Margin only: no tax, debt, or other opex."}
     return res
+
+
+def _runs(flags):
+    """Lengths of each unbroken run of True."""
+    import numpy as np
+    d = np.diff(np.concatenate([[0], np.asarray(flags, int), [0]]))
+    return np.flatnonzero(d == -1) - np.flatnonzero(d == 1)
+
+
+def events(changes=None):
+    """How the cuts come: per weather year, the number of events, the longest one, and how many days run together."""
+    a = table.assumptions(**(changes or {}))
+    y1 = table.hours(a)
+    y1 = y1[y1.wait_year == 1]
+    out = {}
+    for y, f in y1.groupby("weather_year"):
+        hours, days = _runs(f.cut_mw.values > 0), _runs(f.groupby("date").cut_mw.sum().values > 0)
+        out[int(y)] = {"events": len(hours), "longest_event_hours": int(hours.max()) if len(hours) else 0,
+                       "cut_days": int(days.sum()), "most_cut_days_in_a_row": int(days.max()) if len(days) else 0,
+                       "hours_whole_site_off_grid": int((f.cut_mw >= a["dc_mw"] - 0.05).sum())}
+    return out

@@ -34,8 +34,10 @@ DEFAULTS = {
     "growth_pct": 0.0,             # zone load growth per year of the wait (a forecast path; 0 = flat)
     "temp_shift_f": 0.0,           # every hour hotter (+) or colder (-) than the real year, in F
     "temp_shift_months": None,     # months (1-12) the shift applies to, e.g. [1] for a cold January; None = all months
+    "weather_response_pct": 100.0, # how strongly load follows a temperature shift, as % of the fitted model's response
     "home_cap_mw": 70,             # home program size: MW it can turn down at its best hour in the real years
     "home_hours_per_day": 4,
+    "home_profile": None,          # path to a home program's own month x hour file; replaces the simulated layer
     "forecast_error_pct": 0.0,     # day-ahead load forecast error when choosing home hours (0 = perfect foresight)
     "res_share_pct": round(100 * homes.RES_SHARE["share"], 1),   # homes' share of zone load (EIA-861)
     "hvac_turn_down_pct": 100 * homes.TURN_DOWN["hvac"],
@@ -54,6 +56,37 @@ DEFAULTS = {
     "life_years": 20,
 }
 FINANCE = ("margin_usd_mwh", "discount_rate_pct", "capex_usd_per_mw", "life_years")
+
+USER_ONLY = ("home_profile",)      # set through the app's upload only, never by the analyst
+
+# Every input the app shows: group -> (name, label, step, shown without "Show all")
+INPUT_GROUPS = {
+    "Site and offer": [("dc_mw", "Data center size (MW)", 10, True), ("limit_mw", "Zone limit (MW)", 10, True),
+                       ("wait_years", "Upgrade wait (years)", 1, True)],
+    "Homes": [("home_cap_mw", "Home program at its best hour (MW)", 5, True), ("home_hours_per_day", "Home hours per day", 1, True),
+              ("home_cost", "Home turn-down ($/MWh)", 10, True), ("res_share_pct", "Homes' share of zone load (%)", 1, False),
+              ("forecast_error_pct", "Day-ahead forecast error when calling homes (%)", 0.5, False),
+              ("hvac_turn_down_pct", "HVAC turn-down depth (%)", 5, False), ("wh_turn_down_pct", "Water heater turn-down (%)", 5, False),
+              ("ev_turn_down_pct", "EV charging turn-down (%)", 5, False)],
+    "Costs": [("backup_cost", "Onsite backup ($/MWh)", 10, True), ("pause_cost", "Pausing compute ($/MWh)", 10, True),
+              ("gas_usd_mmbtu", "Price backup off gas ($/MMBtu, optional)", 0.5, False),
+              ("backup_heat_rate", "Backup heat rate (MMBtu/MWh)", 0.5, False), ("backup_mw", "Backup capacity (MW)", 10, False)],
+    "Money": [("margin_usd_mwh", "Margin ($/MWh run)", 10, True), ("discount_rate_pct", "Discount rate (%)", 0.5, True),
+              ("capex_usd_per_mw", "Capex ($/MW, optional)", 500_000, False), ("life_years", "Project life (years)", 1, False)],
+    "Weather and growth": [("temp_shift_f", "Every hour hotter by (F)", 0.5, False), ("growth_pct", "Zone load growth (%/yr)", 0.5, False),
+                           ("weather_response_pct", "Load response to a temperature shift (% of the model's)", 5, False)],
+}
+LABELS = {name: label for items in INPUT_GROUPS.values() for name, label, *_ in items} | {
+    "temp_shift_months": "Months the temperature shift applies to", "headroom_mw": "Headroom below the 2025 peak (MW)",
+    "home_profile": "Home program's own profile (file)"}
+
+# Where each default comes from: "case" = given by the case; "data" = read from real data; "chosen" = this project's choice.
+ORIGIN = {"dc_mw": "case", "headroom_mw": "case", "limit_mw": "case", "wait_years": "case", "home_cap_mw": "case",
+          "home_hours_per_day": "case", "home_cost": "case", "backup_cost": "case", "pause_cost": "case",
+          "margin_usd_mwh": "case", "res_share_pct": "data"}          # every other input: "chosen"
+ORIGIN_NOTE = {"limit_mw": "the case's rule: the zone's 2025 peak minus 350 MW, on real load", "margin_usd_mwh": "the case's $600/MWh of lost margin",
+               "res_share_pct": "EIA-861 2024: Pepco + SMECO residential sales over total sales", "discount_rate_pct": "a placeholder; use your own",
+               "backup_mw": "the whole site", "home_cap_mw": "the case's 'up to about 70 MW at the best hours'"}
 
 # What each column is and where it comes from. The agent reads this through describe().
 COLUMNS = {
@@ -98,8 +131,11 @@ SOURCES = {
     "temperature": "REAL - NOAA Integrated Surface Database, Washington Reagan National (DCA); ERA5 reanalysis "
                    "(MODELED, via Open-Meteo) fills hours NOAA has not published (Sep-Dec 2025)",
     "weather model": "MODELED - least-squares fit of zone load on temperature (cooling above 68F, heating below 55F, "
-                     "by hour of day); used to split out weather-driven load and to apply temp_shift_f",
-    "homes' share": f"REAL - {homes.RES_SHARE['source']}: residential {homes.RES_SHARE['share']:.1%} of sales",
+                     "by hour of day); used to split out weather-driven load and to apply temp_shift_f. Tested on "
+                     "held-out years it runs low at the very top hours, and three ways of measuring the response to "
+                     "heat give 104-142 MW per F (the model uses about 126): heat what-ifs carry that band",
+    "homes' share": f"REAL - {homes.RES_SHARE['source']}: residential {homes.RES_SHARE['share']:.1%} of sales across "
+                    "the zone's two utilities (Pepco and SMECO)",
     "home load by device": "MODELED - HVAC = homes' share of weather-driven load; water heaters ~13% and EV charging "
                            "~2% of home energy on typical daily shapes; the rest is other home load",
     "home flexibility": "SIMULATED - device load x turn-down depth (HVAC 30%, water heaters and EVs 100%) x enrollment, "
@@ -213,8 +249,9 @@ def _shift(b, a):
 
 def _devices(b, model, a, shift):
     """Home load by device at a temperature shift (one number, or one per row), with this run's shares and depths."""
-    wx_shift = homes.weather_mw(b, model, shift)
-    zone = b.zone_mw_2025.values + wx_shift - homes.weather_mw(b, model, 0.0)
+    wx0 = homes.weather_mw(b, model, 0.0)
+    wx_shift = wx0 + (homes.weather_mw(b, model, shift) - wx0) * a["weather_response_pct"] / 100
+    zone = b.zone_mw_2025.values + wx_shift - wx0
     return zone, wx_shift, homes.home_load(b, wx_shift, zone, a["res_share_pct"] / 100)
 
 
@@ -230,6 +267,10 @@ def _run(key):
     shift = _shift(b, a)
     zone_all, wx_all, dev = _devices(b, model, a, shift)
     avail = homes.flexible(dev, enrollment, depth)
+    if a.get("home_profile"):                                  # the program's own data replaces the simulated layer
+        own, _ = homes.read_profile(a["home_profile"])
+        avail = {d: own[d][b.month.values - 1, b.hour.values - 1] for d in own}
+        enrollment = None
     frames = []
     for wy in data.YEARS:
         m = (b.weather_year == wy).values
@@ -259,7 +300,7 @@ def _run(key):
                 frames += [f.assign(wait_year=j) for j in range(2, int(a["wait_years"]) + 1)]
                 break
     out = pd.concat(frames, ignore_index=True)[list(COLUMNS)]
-    out.attrs["enrollment_pct"] = round(100 * enrollment, 2)
+    out.attrs["enrollment_pct"] = None if enrollment is None else round(100 * enrollment, 2)
     return out
 
 
@@ -308,3 +349,29 @@ def sql(query, a=None, max_rows=200):
     finally:
         con.close()
     return df, len(df) > max_rows
+
+
+def manifest():
+    """Every data file the app reads: what it is, where it came from, what it covers, when it was fetched."""
+    from datetime import datetime
+    load = data._zone_hours(ZONE)
+    wx, px = pd.read_parquet(WEATHER_FILE), pd.read_parquet(PRICE_FILE)
+    fetched = lambda path: datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d")
+    share_file = data.ROOT / "data" / "residential_share.json"
+    return [
+        {"data": "Hourly zone load", "status": "Real", "source": "EIA-930, by sub-region", "file": data.ZONE_FILE.name,
+         "covers": f"{load.est.min():%Y-%m-%d} to {load.est.max():%Y-%m-%d}, {len(load):,} hours for this zone (83 zones in the file)", "fetched": fetched(data.ZONE_FILE)},
+        {"data": "Hourly temperature", "status": "Real (ERA5 fills gaps)", "source": "NOAA ISD, Reagan National; ERA5 via Open-Meteo",
+         "file": WEATHER_FILE.name, "covers": f"{wx.utc.min():%Y-%m-%d} to {wx.utc.max():%Y-%m-%d}; {int(wx.temp_c.notna().sum()):,} station hours, "
+                                               f"{int(wx.temp_c.isna().sum()):,} from ERA5", "fetched": fetched(WEATHER_FILE)},
+        {"data": "Daily power and gas prices", "status": "Real, daily", "source": "EIA: PJM West on-peak (ICE), Henry Hub", "file": PRICE_FILE.name,
+         "covers": f"{px.date.min()} to {px.date.max()}, {len(px):,} trading days", "fetched": fetched(PRICE_FILE)},
+        {"data": "Homes' share of zone load", "status": "Real", "source": "EIA-861 2024, Pepco + SMECO", "file": share_file.name,
+         "covers": f"{homes.RES_SHARE['share']:.1%} of sales; {homes.RES_SHARE['residential_customers']:,} residential customers", "fetched": fetched(share_file)},
+        {"data": "PJM's peak-hour figures", "status": "Real, used for checking only", "source": "PJM, Summer 2025 Coincident Peaks", "file": "reference.json",
+         "covers": "the zone's load at PJM's five 2025 peak hours", "fetched": fetched(data.ROOT / "data" / "reference.json")},
+        {"data": "Weather-driven load, home load by device", "status": "Modeled", "source": "fitted in code (homes.py)", "file": "-",
+         "covers": "all four weather years", "fetched": "built on each run"},
+        {"data": "What homes can turn down", "status": "Simulated, or your own file", "source": "homes.py, or a home program's upload", "file": "-",
+         "covers": "by device, month and hour", "fetched": "built on each run"},
+    ]

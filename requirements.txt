@@ -7,3 +7,4 @@ streamlit>=1.40
 mcp>=2.0        # only for mcp_server.py
 openpyxl>=3.1      # only for scripts/fetch_prices.py
 xlrd>=2.0          # only for scripts/fetch_prices.py
+pyyaml>=6.0

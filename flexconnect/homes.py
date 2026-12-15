@@ -91,3 +91,44 @@ def enrollment_for(device_mw, cap_mw, depth=TURN_DOWN):
     """Enrollment (share of home load signed up) that makes the program's best hour equal cap_mw."""
     full = sum(device_mw[d] * depth[d] for d in depth)
     return cap_mw / float(full.max())
+
+
+PROFILE_COLUMNS = ("month", "hour", "hvac_mw", "wh_mw", "ev_mw")
+
+
+def read_profile(source):
+    """A home program's own data: MW each device can turn down, by month (1-12) and hour ending (1-24), one row each
+    (288 rows). Returns ({device: 12 x 24 array}, summary). Raises ValueError naming every problem found."""
+    import pandas as pd
+    try:
+        f = pd.read_csv(source)
+    except Exception as e:
+        raise ValueError(f"could not read the file as CSV: {e}")
+    f.columns = [str(c).strip().lower() for c in f.columns]
+    problems = [f"missing column '{c}'" for c in PROFILE_COLUMNS if c not in f.columns]
+    if problems:
+        raise ValueError("; ".join(problems) + f". Columns needed: {', '.join(PROFILE_COLUMNS)}")
+    f = f[list(PROFILE_COLUMNS)].apply(pd.to_numeric, errors="coerce")
+    if f.isna().any().any():
+        problems.append(f"{int(f.isna().any(axis=1).sum())} rows have blank or non-numeric values")
+    if not f.month.dropna().between(1, 12).all() or not f.hour.dropna().between(1, 24).all():
+        problems.append("month must be 1-12 and hour 1-24 (hour ending)")
+    if f.duplicated(["month", "hour"]).any():
+        problems.append("some month-hour pairs appear more than once")
+    if len(f.drop_duplicates(["month", "hour"])) != 288:
+        problems.append(f"expected 288 month-hour rows (12 x 24), found {len(f.drop_duplicates(['month', 'hour']))}")
+    if (f[["hvac_mw", "wh_mw", "ev_mw"]] < 0).any().any():
+        problems.append("MW values cannot be negative")
+    if problems:
+        raise ValueError("; ".join(problems))
+    arrays = {}
+    for d in ("hvac", "wh", "ev"):
+        a = np.zeros((12, 24))
+        a[f.month.astype(int) - 1, f.hour.astype(int) - 1] = f[f"{d}_mw"].values
+        arrays[d] = a
+    total = sum(arrays.values())
+    m, h = np.unravel_index(total.argmax(), total.shape)
+    summary = {"best_hour_mw": round(float(total.max()), 1), "best_hour": f"month {m + 1}, hour ending {h + 1}",
+               "average_mw": round(float(total.mean()), 1),
+               "share_by_device_pct": {d: round(100 * float(arrays[d].sum() / max(total.sum(), 1e-9))) for d in arrays}}
+    return arrays, summary

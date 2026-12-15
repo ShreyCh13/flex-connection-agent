@@ -3,3 +3,4 @@ __pycache__/
 .env
 traces/
 data/raw_eia/
+sites/

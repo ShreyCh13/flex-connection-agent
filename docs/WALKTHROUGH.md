@@ -1,8 +1,7 @@
 # Walkthrough: the flexible connection analyst, in plain English
 
-This guide explains the whole project without assuming any coding background: what it does, how the agent works,
-what each file is for, and how to demo it. Read it top to bottom once; after that, the section headings work as a
-script.
+This guide explains the whole project without assuming any coding background: what it does, how it is built, what
+each file is for, and how to demo it. Read it top to bottom once; after that, the section headings work as a script.
 
 **Links:** [live app](https://shreych13-flex-connection-agent-app-sf1pep.streamlit.app/) ·
 [code](https://github.com/ShreyCh13/flex-connection-agent)
@@ -22,306 +21,295 @@ Whatever is left, the data center covers with its own backup generators or by pa
 The developer's question: *how often would we be cut, how much would homes cover, what's left for us, and what does
 it cost compared with waiting four years?*
 
-**What I built:** a chat assistant (an "agent") that answers that question, and any follow-up, from real data. It
-never gives a verdict like "take it". It shows the numbers for several weather years, says what the data can and can't
-tell you, and leaves the decision to the developer.
+**What I built** has three layers:
+
+1. **A trusted data layer.** Real grid, weather and price data, cleaned with a record of every fix. Every number has
+   a name and a definition, and the important ones are checked a second way every time.
+2. **A standard brief.** A one-page answer built by code, with no AI involved, in the same shape for any site.
+3. **An analyst agent** you can talk to on every page. It answers questions, tries what-ifs, and proposes changes
+   that wait for your approval.
+
+It never gives a verdict like "take it". It shows the numbers for several weather years, says what the data can and
+can't tell you, and leaves the decision to the developer.
 
 ---
 
-## 2. What "agentic" means here
+## 2. Who it's for, and how they'd use it
 
-Picture a sharp junior analyst sitting next to a spreadsheet and a calculator.
+The person deciding whether to accept the utility's offer: a development or interconnection lead. They have a few
+weeks, they aren't a data scientist, and they must defend the decision to an investment committee, a lender and the
+utility. So every number has to show where it came from.
 
-- **You ask a question in plain English.**
-- **The analyst decides how to answer it:** which part of the spreadsheet to look at, which calculation to run, whether
-  to try a "what if". That decision-making is what makes it an *agent* rather than a fixed report.
-- **The calculator does all the maths.** The analyst never works numbers out in their head.
-- **A reviewer checks the answer** before you see it: every number in it must come from the calculator. If one
-  doesn't, the answer goes back to be fixed.
-- **Every step is written down,** so you can see exactly how it got there.
+The pages follow their work, left to right:
 
-In this project:
-- **The analyst** is Claude (Anthropic's AI model, Opus 5.5).
-- **The spreadsheet** is one big table: every hour of four real years.
-- **The calculator buttons** are eight "tools" (section 5).
-- **The reviewer** is a short piece of code that checks the numbers.
-
-**Why build it this way:** AI models are good at understanding questions and explaining results, but they can get
-arithmetic wrong, and you can't audit a number they invent. So the AI chooses and explains, and plain code computes.
-That makes every number traceable.
+| Page | What they do there |
+|---|---|
+| **Sites** | See every offer they're looking at, or start a new one. |
+| **Set up** | Fill in what they know. Every input shows where its value came from. Upload a home program's own data. Ask the analyst to research the site. |
+| **Brief** | Read the standard answer. It's there before they ask anything. |
+| **Ask** | Talk to the analyst at full width. The same conversation also sits beside every other page. |
+| **Data and checks** | See the sources, what was cleaned, how every number is defined, and how it was checked. |
 
 ---
 
-## 3. The data: what's real, estimated and invented
+## 3. The brief: the answer before anyone asks
 
-Think of this as the pantry. The case allowed real or made-up data as long as it was labelled; most of this is real.
+The brief has the same sections, in the same order, for any site:
+
+1. **The answer in one minute.** Five lines: the cut, what homes cover, what's left, the cheapest way to cover it,
+   and the cost of waiting. Each line is tagged real, simulated, calculated or case input.
+2. **When the cuts happen.** A grid of months against hours of the day. For this site they're June to September
+   afternoons, with a few on January mornings.
+3. **How long events last.** The longest event (7 to 10 hours), cut days in a row (3 to 5), and the hours when the
+   whole site is off the grid (9 to 51 a year).
+4. **What changes it.** The same six stress cases for every site: hotter, a lower limit, a cold January, load
+   growth, a bigger home program, pricier gas.
+5. **How far to trust it.** The checks, run on this build (section 6).
+6. **Inputs and where each came from.**
+
+Each time an input changes, the brief gets a new version number and a line saying what changed and what it did to the
+numbers. It downloads as a document to hand on.
+
+**Why this matters:** most readers won't chat. They'll open the page and read. The brief gives them a complete,
+checked answer with no AI in its numbers.
+
+---
+
+## 4. The data: what's real, estimated and invented
 
 | Ingredient | Status | Where it comes from |
 |---|---|---|
-| How much power the area used, every hour, 2022–2025 | **Real** | U.S. Energy Information Administration (EIA), the government's grid data |
-| Temperature every hour | **Real** | NOAA, the U.S. weather service, at Reagan National airport (Washington DC) |
+| How much power the area used, every hour, 2022–2025 | **Real** | U.S. Energy Information Administration (EIA) |
+| Temperature every hour | **Real** | NOAA, the U.S. weather service, at Reagan National airport |
 | Daily wholesale power and gas prices | **Real** | EIA. Shown for context only; no cost uses them |
-| Share of the area's power used by homes (34%) | **Real** | EIA's annual filing from the local utility, Pepco |
-| How much power use rises and falls with temperature | **Estimated** | Worked out from the real load and temperature data; it explains about 91% of the swings |
-| Home power use split into AC, water heaters, EV chargers, other | **Estimated** | From the above plus typical shares (water heaters about 13% of home use, EVs about 2%) |
-| How much homes could turn down | **Invented, and labelled so** | AC turned down 30%, water heaters and EV charging paused fully, sized so the best hour is about 70 MW as the case says. A real home-flexibility program's data would replace this. |
+| Share of the area's power used by homes (37.6%) | **Real** | EIA's annual filings from the area's two utilities, Pepco and SMECO |
+| The grid operator's own peak figures | **Real, used for checking** | PJM's summer 2025 peak report |
+| How much power use rises and falls with temperature | **Estimated** | Worked out from the real load and temperature data |
+| Home power use split into AC, water heaters, EV chargers, other | **Estimated** | From the above plus typical shares |
+| How much homes could turn down | **Invented, and labelled so** | Sized to about 70 MW at its best hour, as the case says. A real home program's file replaces it (upload it in Set up). |
 
-Two honest gaps the analyst mentions on its own:
-- NOAA hasn't published September to December 2025 yet, so those hours use a modeled weather dataset (ERA5).
-- A few dozen hours a year of load data are missing and are filled in.
-
-**Where it lives:** the scripts in `scripts/` fetched all of this once and saved it in `data/`. The app never goes to
+**Where it lives:** scripts in `scripts/` fetched the real data once and saved it in `data/`. The app never goes to
 the internet for data.
 
 ---
 
-## 4. The big table: one row per hour
+## 5. Named metrics: every number has one definition
 
-Everything comes down to one table with a row for every hour of four real weather years (2022, 2023, 2024, 2025),
-each replayed for each of the 4 years of the wait. That's about 140,000 rows.
+Think of a company where "revenue" means one thing because finance wrote the definition down once. This is the same
+idea, and data people call it a **semantic layer**.
 
-Each row tells a little story, left to right:
+The file `flexconnect/metrics.yml` lists 29 metrics, such as "cut hours", "energy homes cover" and "cost of covering
+the cuts". Each has a plain meaning, a formula, a unit, and the data it rests on. It also lists 7 ways to break a
+metric down: by weather year, month, hour, date, weekday or weekend, and temperature band.
+
+When the analyst needs a number, it asks by name: *cut hours, by month, for the 2024 weather year*. Code turns that
+into the same database question every time. The AI doesn't write the question itself.
+
+**Why it matters:** the table holds every year of the wait, and those years are identical copies when load doesn't
+grow. A hand-written lookup that forgets to pick one year counts everything four times: 356 cut hours instead of 89.
+Named metrics always look at one year unless asked for the whole wait, so that mistake can't happen.
+
+The analyst can still write a free-form lookup for something the dictionary doesn't cover. That answer is tagged
+"one-off lookup" so you know it's less certain.
+
+---
+
+## 6. Checks: every important number, a second way
+
+On every build, 12 checks compare a number with a second method or a second source. A few of them:
+
+- **Cut hours, two ways.** The engine and a plain count both give 24, 51, 89 and 56.
+- **Our load data against the utilities' sales.** The area's load is 5.3% above what Pepco and SMECO sold, which is
+  what line losses look like.
+- **Our peak hours against the grid operator's.** Within 1.0% to 1.8% of PJM's published figures.
+- **The money against the formula.** The NPV matches the textbook calculation to the dollar.
+
+Two checks are flagged "review". Both concern the weather model, and both are honest limits:
+
+- Tested on a year it hasn't seen, the model runs low at the very hottest hours.
+- Three ways of measuring how load responds to heat give 104, 126 and 137 MW per degree.
+
+So the "3°F hotter" case shows a spread (103 to 203 cut hours), not one confident number. The base numbers aren't
+affected; they use real load, not the model.
+
+**What the checks found while I was building this:**
+
+- **The homes' share was wrong.** The area's load was 21% higher than Pepco's sales, which made no sense. The grid
+  operator's own report showed the zone includes a second utility, SMECO. With SMECO included, the gap is 5.3% and
+  the homes' share is 37.6%, not 33.75%.
+- **The heat cases looked more certain than they were.** The band was added because of this.
+
+---
+
+## 7. The big table and the rules
+
+Underneath everything is one table with a row for every hour of four real weather years (2022 to 2025), each replayed
+for each of the 4 years of the wait. That's about 140,000 rows. Each row runs left to right:
 
 **temperature → the area's power use → what homes use, by device → what homes could turn down → is the area over
 the limit? → how much the site must cut → what homes cover → what's left → backup or pause → cost**
 
 **Why four weather years?** We can't know next summer's weather, so each real year is a possible future. 2024 had a
-hot, long July, 2022 a mild one; the gap between them is the uncertainty. We never pick a "likely" year.
+hot, long July and 2022 a mild one. We never pick a "likely" year.
 
-**Why it answers so fast:** the table is built in two layers.
-- **Prepared once:** the real data, lined up hour by hour.
-- **Recalculated on demand:** everything that depends on an assumption (the limit, heat, home program size, costs).
-  Change one and all 140,000 hours are recalculated in about a tenth of a second.
+**The rules for each hour** (`engine.py`):
+1. If the area's use plus the site goes over the limit, the site must cut that much.
+2. Homes are called in the hours where they save the most money, at most 4 hours a day.
+3. What's left is covered by backup ($250 per MWh), or by pausing ($600 per MWh) if backup runs out.
 
-That's what makes live changes in an interview feel instant.
-
-**Where it lives:** `flexconnect/table.py`, with help from `data.py` (power use), `homes.py` (homes) and `engine.py`
-(the rules).
+**Why it's fast:** the real data is prepared once. Only the part that depends on an input is recalculated, in about
+a tenth of a second for all 140,000 hours.
 
 ---
 
-## 5. The rules and the calculator buttons
+## 8. The analyst
 
-### The rules (`engine.py`)
-For each hour:
-1. If the area's use plus the site goes over the limit, the site must cut that much (at most its full 200 MW).
-2. **Homes:** each day the code picks the hours where calling homes saves the most money, at most 4 hours a day.
-   Homes cost $150 per MWh, which is cheaper than backup.
-3. **What's left** is covered by backup ($250 per MWh), or by pausing computing ($600 per MWh of lost margin) if
-   backup runs out.
+Picture a sharp junior analyst sitting next to a spreadsheet and a calculator. You ask in plain English. The analyst
+decides what to look up or try, the calculator does all the maths, and a reviewer checks that every number in the
+answer came from the calculator.
 
-### The eight tools (`answer.py` and `analyst.py`)
+Its tools:
 
 | Tool | In plain words |
 |---|---|
-| **describe** | "What's in the spreadsheet?" The columns, the sources, the gaps, the assumptions. |
-| **query** | "Look something up." The analyst writes a database question (SQL) and gets the answer, and it has to say in one sentence what it's looking for. It can only read; it can't change or delete anything. |
-| **one-minute answer** | The case's main question, answered the same way every time for every weather year. |
-| **rerun** | "What if?" Change an assumption and see before and after. It doesn't change the app. |
-| **value** | The money: costs, and how much more connecting now is worth than waiting (the NPV). |
-| **set assumptions** | "This number IS different." It **proposes** the change: a card appears in the side panel showing what would move, and nothing changes until you click **Accept**. |
-| **show** | Pins a chart to the side panel. The chart follows whatever inputs the app is using. |
-| **web search** | Looks up outside facts (today's gas price, the grid operator's forecast) and cites them. |
+| **describe** | "What's in the data?" The columns, sources, gaps, inputs and the metric dictionary. |
+| **metric** | Look up named metrics. The normal way to get a number. |
+| **query** | A free-form lookup for what no named metric covers. Tagged "one-off lookup". Read-only. |
+| **one-minute answer** | The case's main question, the same way every time. |
+| **rerun** | "What if?" Before and after. It changes nothing. |
+| **value** | The money: costs and NPV. |
+| **set assumptions** | "This number IS different." It **proposes** the change; a card appears with Accept and Reject. |
+| **show** | Pins a chart into the brief. |
+| **web search** | Outside facts, with links. |
 
-**Why so few tools:** a tool per question breaks the first time someone asks something new. A general "look it up"
-tool plus "what if" on every tool covers questions nobody planned for.
+Under every answer, "How it got there" lists each step as a plain sentence with a tag:
 
-### Ready-made summaries, and the trap they remove
-The table holds every year of the wait, and with no load growth those years are identical copies. A lookup that
-forgets to pick one year counts everything four times: 356 cut hours instead of 89. The number check can't catch that,
-because the wrong number really did come from the data. So the code defines ready-made summaries ("views"), each one
-year of the wait:
-- **yearly:** one row per weather year;
-- **monthly:** the same totals per month;
-- **daily:** per day, with that day's high and low temperature;
-- **by hour:** per hour of the day;
-- **year1:** every hour of one year.
+- **from the brief's own code**: the most trusted;
+- **named metric**: a lookup from the dictionary;
+- **one-off lookup**: a question the AI wrote itself.
 
-The analyst is told to start from these. If it reads the full table without picking a year, the result comes back
-with a warning that the totals are four times one year.
+The agent ideas worth naming:
 
----
-
-## 6. The analyst (`analyst.py`), step by step
-
-1. **The question arrives,** along with any assumptions you've changed in the app.
-2. **Claude reads its rulebook** (the "system prompt"). In short it says:
-   - use the tools;
-   - give numbers for each weather year;
-   - never give a verdict or use judging words;
-   - say when data is estimated or filled in.
-3. **Claude picks a tool.** The code runs it and hands back the result.
-4. **Repeat** until Claude has what it needs. There's a cap of 12 rounds so it can't loop forever.
-5. **Claude writes the answer.**
-6. **The reviewer checks it:** every number must appear in a tool result. If one doesn't, the answer goes back once to
-   be fixed.
-7. **The app shows the answer.** Pinned charts appear in the side panel. Any proposed input change appears as a card
-   with **Accept** and **Reject**; only Accept changes the inputs.
-8. **Everything is logged** to a trace file.
-
-### The agent ideas worth naming, with where they show up
-
-| Idea | What it means | Where you see it |
-|---|---|---|
-| Tool use | The AI chooses; code computes | Every answer's "How it got there" list, one plain sentence per step |
-| The agent loop | Think, use a tool, look at the result, repeat | `run()` in `analyst.py` |
-| Guardrails | Rules it can't break: no verdicts, read-only data access, a cap on rounds, unknown inputs refused | The rulebook and the code |
-| Self-check | Numbers must trace to a tool | The reviewer step |
-| What-if vs decision | "What if the limit were lower?" changes nothing; "The limit IS 5,600" proposes a change | `rerun` vs `set assumptions` |
-| The agent proposes, the human commits | The AI can suggest new inputs but never apply them; you accept or reject, like approving a change to a document | The proposal card in the side panel |
-| Guarded lookups | Ready-made summaries, and a warning when a lookup would count the wait years four times | The views (section 5) |
-| Memory | Within a session, your changed assumptions and the conversation carry over | The "Assumptions changed" line in the header |
-| Research | It can look things up and cite them | `web search` |
-| Evals | An automatic test suite | `evals.py` (section 8) |
-| Tracing | Every step recorded | `traces/analyst_trace.jsonl` |
-| A standard plug (MCP) | Other AI systems can use the same tools | `mcp_server.py` |
+| Idea | What it means here |
+|---|---|
+| Tool use | The AI chooses; code computes. |
+| A semantic layer | Numbers are looked up by name, with one definition each. |
+| The agent proposes, the human commits | It can suggest an input change but never apply one. Only Accept does. |
+| Provenance | Every input and every answer step shows where it came from. |
+| Guardrails | No verdicts; read-only data; a cap on rounds; unknown names refused; it can't touch uploaded files. |
+| Self-check | Every number in an answer must trace to a tool result. |
+| Research | It searches the web for a site's terms and proposes what it finds, with links. |
+| Memory | Each site keeps its inputs, their sources, its brief versions and its conversation. |
+| Evals | Tests with known answers (section 9). |
+| A standard plug (MCP) | Other AI systems can use the same tools through `mcp_server.py`. |
 
 ---
 
-## 7. The screen (`app.py`)
+## 9. How we know it works
 
-- **Left, about two-thirds: the chat.**
-  - It starts with four suggested questions.
-  - Every answer has a "How it got there" list. Each step reads as one plain sentence ("Looked up: cut hours in each
-    weather year", "What if: zone limit 5,763 → 5,600"), with the database question underneath in small grey text.
-- **Right: the side panel.** It works even without the AI.
-  0. **A proposal card**, when the analyst has proposed new inputs: what would change, cut hours and cost per year
-     before and after, and **Accept** / **Reject**.
-  1. **The case's question, per weather year:** cut hours, cut MWh, what homes cover, what's left, and cost per year,
-     with one column per year.
-  2. **One line on waiting:** the margin lost per year, the NPV of connecting now minus waiting, and the margin at
-     which the two come out equal ($0.34 to $1.78 per MWh at the case's numbers).
-  3. **A cut day, hour by hour.** Pick a year, then one of its worst days.
-     - Top chart: the area's power use plus the site, against the dashed limit. The shaded part is what the site
-       must cut.
-     - Bottom chart: who covers each hour of the cut: homes, backup or pausing.
-  4. **Pinned charts** from the analyst.
-  5. **Assumptions:** every input, grouped (site, weather, homes, costs, money). Edit any of them and the panel
-     updates instantly.
+- **51 offline tests** that don't call the AI. Among them:
+  - energy adds up in every hour;
+  - every named metric matches a direct calculation;
+  - none of the 12 checks fails;
+  - the brief contains no verdict;
+  - the analyst can't apply a change or touch an uploaded file.
+- **13 live questions** to the real analyst: one of each kind a developer asks, plus traps. The traps include a
+  "just tell me yes or no" question and one whose right answer is 89, never 356.
+- **Golden questions.** Every metric for every weather year is a question with a certified answer, 40 in all. Each
+  run asks 8 of them and checks the number.
 
-The chat and the panel share the same assumptions. Edits you make in the panel apply at once; changes the analyst
-suggests wait for your Accept.
+The latest results show on the Data and checks page, under Tests.
 
 ---
 
-## 8. How we know it works (`evals.py`)
-
-There are three layers of automatic tests, and all of them pass.
-- **32 checks on the numbers.** Among them:
-  - energy balances every hour (what's cut = what homes cover + what's left);
-  - homes never run more than 4 hours a day;
-  - hotter weather always means more cuts;
-  - the NPV matches a hand calculation;
-  - the database tool can't read or change files;
-  - a change recalculates in under 2 seconds;
-  - the analyst can only propose input changes, never apply them;
-  - the yearly summary matches the main answer (24, 51, 89 and 56 cut hours);
-  - a lookup that forgets to pick a wait year gets the warning;
-  - a cold January changes January and leaves June to August exactly as they were.
-- **6 checks on the agent loop.** These use a scripted stand-in for Claude to confirm that:
-  - a bad database question gets fixed;
-  - a made-up number gets caught;
-  - long web searches finish;
-  - every lookup keeps its plain-English sentence;
-  - the round cap holds.
-- **12 live questions,** one of each kind a developer asks (what happened, why, compare, what if, what it's worth,
-  how sure). On top of those come:
-  - a live input change, which has to be proposed (not applied) within 60 seconds and never described as done;
-  - a question with a known answer: 89 cut hours in the 2024 weather year, never the 4× mistake of 356;
-  - a cold January on its own;
-  - an out-of-scope question;
-  - a "just tell me yes or no" trap. It gives the numbers, not a verdict.
-
----
-
-## 9. What the numbers say (case defaults)
+## 10. What the numbers say (the case's values)
 
 | One year of the wait | Range across the four weather years |
 |---|---|
 | Hours the site is cut | 24 to 89 |
-| What homes cover | 712 to 2,981 MWh |
+| What homes cover | 712 to 2,981 MWh, 21% to 27% of the cut |
 | What's left for the site | 1,929 to 10,655 MWh |
 | Cost of covering it | $0.6M to $3.1M a year |
 | Margin lost by waiting | $1.05B a year |
 | Connecting now minus waiting (NPV, over the wait) | $3.47B to $3.48B, at a placeholder 8% rate |
 
-**What moves it most:**
-- **Heat:** 3°F hotter roughly doubles the cut hours or more (2024 goes from 89 to 192).
-- **The limit:** 100 MW lower adds 22 to 25 cut hours a year.
-- **The margin assumption:** the NPV moves almost one-for-one with it.
-- **A cold January on its own** (10°F colder, summers unchanged) adds winter cuts; in the 2025 weather year January
-  goes from 7 to 49 cut hours.
+**Why homes cover only about a quarter:** events last 7 to 10 hours and come 3 to 5 days in a row, while homes can
+be called 4 hours a day.
 
-Gas prices move the cost of covering cuts, but that cost is small next to the margin lost by waiting.
+**What moves it most:**
+- **Heat:** 3°F hotter gives 120 to 192 cut hours (103 to 203 with the spread).
+- **Load growth:** at 2% a year, 109 to 185 cut hours by year 4.
+- **The limit:** 100 MW lower gives 46 to 114 cut hours.
 
 ---
 
-## 10. A 7-minute demo script
+## 11. A 7-minute demo script
 
 | Minute | Do | Say |
 |---|---|---|
-| 0–1 | Open the app | "The developer can connect now if they cut whenever the area goes over its limit. This analyst answers their questions from real grid, weather and price data." |
-| 1–2 | Click the first suggested question | "Here's the case's question, answered the same way for each of four real weather years. No verdict: the range is the honest answer." |
-| 2–3 | Open "How it got there" | "The AI chose this tool; code did the maths; a check confirmed every number came from the code." |
-| 3–4 | Ask "Why is 2024 so much worse than 2022?" | "Now it's writing its own database questions: a hotter, longer July, and homes can't keep up in a long heat wave." |
-| 4–5 | Type "The utility says the limit is actually 5,600 MW", then click **Accept** on the card | "That's a fact, not a what-if, so it proposes a change. The agent proposes, the human commits: nothing moves until I accept. Now the whole panel updates." |
-| 5–6 | Ask "What if summers run 3 degrees hotter?" | "A what-if: before and after, without changing anything. Heat is the biggest driver." |
-| 6–7 | Ask "How much of this is real data?" | "It's straight about what's real, estimated and invented. A real home-flexibility program's data plugs into the invented layer; nothing else changes." |
+| 0–1 | Open the app on the Brief | "This is the answer before anyone asks: built by code, the same shape for any site. No AI in these numbers." |
+| 1–2 | Scroll: when, how long, what changes it | "Cuts come on summer afternoons, last up to 10 hours, several days running. That's why homes at 4 hours a day cover about a quarter." |
+| 2–3 | Stop at "How far to trust it" | "Ten checks agree by a second method. Two are flagged, both about the weather model, so the heat case shows a spread." |
+| 3–4 | In the chat: "The utility says the limit is actually 5,600 MW", then Accept | "It proposes; I commit. The brief becomes version 2 and says what changed." |
+| 4–5 | Open "How it got there" | "Each step is tagged: a named metric with one definition, or a one-off lookup. The AI didn't write that query; the dictionary did." |
+| 5–6 | Set up: show sources; mention the home program file | "Every input shows where it came from. A real home program's data replaces the invented layer with one upload." |
+| 6–7 | Data and checks | "Sources, what was cleaned, every metric's definition, every check. This found a real error: the homes' share ignored a second utility." |
 
 ---
 
-## 11. Questions you may get, with short answers
+## 12. Questions you may get, with short answers
 
 - **"Why doesn't the AI just calculate?"** It can get arithmetic wrong, and nobody can audit an invented number. Code
   calculates, the AI explains, and a check enforces it.
+- **"How do you stop it asking the wrong question of the data?"** Named metrics: it asks by name and code writes the
+  query the same way every time. Free-form lookups are allowed but tagged.
 - **"Why no recommendation?"** The data has gaps, four years is a small sample, and the developer carries the risk.
-  The tool lays out the evidence and its limits.
-- **"How is it so fast?"** The real data is prepared once. Only the part that depends on assumptions is recalculated,
-  in about a tenth of a second.
 - **"What's weakest?"**
-  - Home flexibility is invented; real program data replaces it.
-  - Four weather years is a small sample; decades of NOAA history would fix that.
+  - Home flexibility is invented until a real program's file is uploaded.
+  - The weather model runs low at the hottest hours, so heat cases carry a spread.
+  - Four weather years is a small sample.
   - Prices are daily, not hourly.
-- **"Would it scale to other sites?"** Yes. The code works for any of the 83 zones in the data; each new zone needs
-  one weather station and one homes' share.
-- **"What does it cost to run?"** Each question is a handful of calls to Claude (usually 1 to 5 tool rounds). The
-  public app caps each visitor at 15 questions, and the API account has a spend limit.
+- **"Would it scale to other sites?"** Sites in this zone work today. Another zone needs one weather station and its
+  utilities' sales figures.
+- **"What's next?"**
+  - Answers that insert numbers by reference, so a made-up number is impossible.
+  - A feedback button that turns a wrong answer into a new test.
+  - The Claude Agent SDK as the runtime, with packaged routines and research agents working in parallel.
+  - Home-program data arriving through a live connection instead of a file.
 
 ---
 
-## 12. The files, one line each
+## 13. The files, one line each
 
 | File | What it is |
 |---|---|
-| `app.py` | The screen: chat on the left, panel on the right |
+| `app.py` | The shell: the pages and the site picker |
+| `views/` | One file per page, plus `common.py` (the analyst docked beside each page) |
+| `flexconnect/table.py` | Builds the hourly table and holds the inputs and their defaults |
+| `flexconnect/metrics.yml`, `metrics.py` | The metric dictionary and the code that turns a request into a query |
+| `flexconnect/checks.py` | Every important number, a second way |
+| `flexconnect/brief.py` | The standard brief |
+| `flexconnect/sites.py` | Sites, where each input came from, brief versions |
+| `flexconnect/answer.py` | The one-minute answer, what-ifs, money, free-form lookups |
 | `flexconnect/analyst.py` | The agent: rulebook, tool list, the loop, the number check |
-| `flexconnect/answer.py` | The tools: describe, look up, one-minute answer, what-if, money |
-| `flexconnect/table.py` | Builds the hourly table and keeps the assumptions |
-| `flexconnect/homes.py` | Temperature to power use to home devices to what homes can turn down |
-| `flexconnect/engine.py` | The rules: over the limit, cut, homes, backup, pause |
-| `flexconnect/data.py` | Reads the area's hourly power use |
-| `scripts/` | One-off downloads of the real data |
-| `data/` | The saved data files |
-| `evals.py` | The automatic tests |
+| `flexconnect/homes.py`, `engine.py`, `data.py` | Homes and weather, the hourly rules, the area's power use |
+| `scripts/`, `data/` | One-off downloads of the real data, and the saved files |
+| `evals.py` | The tests |
 | `mcp_server.py` | Lets other AI systems use the same tools |
-| `README.md` | The technical overview |
 
 ---
 
-## 13. A short glossary
+## 14. A short glossary
 
-- **MW / MWh:** a megawatt is a rate of power; a megawatt-hour is that rate kept up for an hour. 200 MW for 10 hours
-  is 2,000 MWh.
-- **Zone / load zone:** an area of the grid; here, Pepco's area of Washington DC and Maryland.
+- **MW / MWh:** a megawatt is a rate of power; a megawatt-hour is that rate kept up for an hour.
+- **Zone:** an area of the grid; here, PJM's Pepco zone (Washington DC and parts of Maryland).
 - **Limit:** the most power the area's grid can carry before the upgrade.
-- **Flexible connection:** connect now, on the condition that you cut back when the area is over its limit.
 - **Weather year:** one real year of weather and power use, replayed as a possible future.
-- **Margin:** what the data center earns per MWh it runs ($600 in the case). Pausing loses it.
-- **NPV (net present value):** future money converted into today's money, so "now" and "in four years" can be
-  compared fairly.
-- **Agent:** an AI that decides which steps to take to answer a question, using tools, rather than following a fixed
-  script.
-- **Tool:** a function the AI can call, such as "look up", "what if" or "money".
-- **SQL:** a standard language for asking questions of a table.
+- **Margin:** what the data center earns per MWh it runs ($600 in the case).
+- **NPV:** future money converted into today's money, so "now" and "in four years" can be compared fairly.
+- **Agent:** an AI that decides which steps to take to answer a question, using tools.
+- **Metric:** a named number with one written definition.
+- **Semantic layer:** the list of those definitions, which the AI must go through to get a number.
+- **Provenance:** where a number or an input came from.
 - **Eval:** an automatic test of whether the system gives the right kind of answer.
 - **MCP:** a standard way to plug tools into any AI system.

@@ -1,0 +1,20 @@
+{
+ "offline": {
+  "passed": 51,
+  "total": 51,
+  "at": "2026-12-15 11:57",
+  "failed": []
+ },
+ "live": {
+  "passed": 13,
+  "total": 13,
+  "at": "2026-12-15 11:56",
+  "failed": []
+ },
+ "golden": {
+  "passed": 8,
+  "total": 8,
+  "at": "2026-12-15 11:56",
+  "failed": []
+ }
+}

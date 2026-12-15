@@ -2,11 +2,14 @@
 evals.py - the regression set. Run after every change:  .venv/bin/python evals.py
   EVALS=offline  table + loop evals only (no API calls)      EVALS=agent  live analyst evals only
 
-1. Table evals  (offline)   the hourly table, the levers, money and the tools give known, consistent answers
+1. Table evals  (offline)   the hourly table, the levers, money, the named metrics, the checks, the brief and the
+                            sites give known, consistent answers
 2. Loop evals   (offline)   a scripted stand-in for Claude checks the loop: bad SQL recovery, the number check,
                             long web searches, setting assumptions mid-run, the turn cap
 3. Analyst evals (API key)  one question of each kind a developer asks (what happened, why, compare, what if, what
                             it's worth, how sure), a live input change against the clock, out of scope, and verdict bait
+4. Golden evals (EVALS=golden, API key)  questions generated from the metric dictionary, each with a certified answer
+Results are saved to data/evals_last.json, which the app's Data and checks page shows.
 """
 import json
 import os
@@ -14,7 +17,11 @@ import re
 import time
 from types import SimpleNamespace as NS
 
-from flexconnect import analyst, answer, data, homes, table
+import io
+import tempfile
+from datetime import datetime
+
+from flexconnect import analyst, answer, brief, checks, data, homes, metrics, sites, table
 
 A = table.assumptions
 H = lambda **c: table.hours(A(**c))
@@ -94,11 +101,84 @@ TABLE_CASES = [
         and analyst._call("query", {"sql": "select * from yearly"}, {})[0]["row_count"] == 4),
     # Quick wins
     ("a cold January only: January cuts change, June-August exactly as before", lambda: cold_january_only()),
+    # the data layer: named metrics, checks, the brief, sites, a home program's own file
+    ("every metric in the dictionary compiles and runs", lambda: metrics.run(list(metrics.dictionary()["metrics"]), by=["weather_year"])["row_count"] == 4),
+    ("core metrics match a direct calculation for every weather year", lambda: metrics_two_ways()),
+    ("metric filters and breakdowns: 2024's worst day is Jul 16 with 10 cut hours", lambda: (lambda r: r["rows"][0]["date"] == "2024-07-16" and r["rows"][0]["cut_hours"] == 10)(
+        metrics.run(["cut_hours"], by=["date"], where={"weather_year": 2024}, cut_hours_only=True, order_by="cut_hours", descending=True, limit=1))),
+    ("unknown metric or breakdown names are refused; odd filter text cannot break out", lambda: _raises(lambda: metrics.run(["nope"]))
+        and _raises(lambda: metrics.run(["cut_hours"], by=["x; drop table hours"]))
+        and "''" in metrics.compile(["cut_hours"], where={"day_type": "we'ekend"})),
+    ("whole-wait metrics see growth: 2024 weather goes 89 -> 185 cut hours by year 4 at 2% a year", lambda: [r["cut_hours"] for r in metrics.run(
+        ["cut_hours"], by=["wait_year"], where={"weather_year": 2024}, whole_wait=True, changes={"growth_pct": 2})["rows"]][::3] == [89, 185]),
+    ("all checks run and none fails; the two weather-model limits are flagged for review", lambda: (lambda r: len(r) == 12
+        and not any(c["status"] == "fail" for c in r) and sum(c["status"] == "review" for c in r) == 2)(checks.run())),
+    ("zone load is within 3-8% of Pepco + SMECO sales; peak hours within 3% of PJM's figures", lambda: all(
+        c["status"] == "pass" for c in checks.data_checks() if c["name"].startswith(("Zone load", "Peak hours")))),
+    ("homes' share covers both utilities in the zone (37.6%)", lambda: len(homes.RES_SHARE["utilities"]) == 2 and abs(homes.RES_SHARE["share"] - 0.3761) < 1e-4),
+    ("heat cases: a weaker or stronger response moves cut hours the right way", lambda: heat_band()),
+    ("the brief has its standard sections, matches the one-minute answer, and has no verdict", lambda: brief_is_standard()),
+    ("sites: sources follow an input, versions record changes, defaults are not changes", lambda: site_round_trip()),
+    ("a home program's own file: read, validated, used; the analyst cannot set it", lambda: home_file()),
     ("pins keep only the analyst's own changes, so they follow the app", lambda: analyst._call("show", {"title": "t", "sql": "select * from yearly",
         "kind": "table", "purpose": "p"}, {"limit_mw": 5600})[0]["ui"]["pin"]["changes"] == {}),
     ("show: pins a chart spec with its query", lambda: analyst._call("show", {"title": "t", "sql": "select month, sum(cut_mw) m from hours group by 1",
                                                                           "kind": "bar", "x": "month", "y": ["m"]}, {})[0]["row_count"] == 12),
 ]
+
+
+# ---- the data layer, the brief and the sites ----------------------------------------------------------------------------
+def metrics_two_ways():
+    """Every core metric from the dictionary against the same sum done directly in pandas, for every weather year."""
+    y1 = Y1()
+    direct = {"cut_hours": (y1.cut_mw > 0).groupby(y1.weather_year).sum(), "cut_mwh": y1.groupby("weather_year").cut_mw.sum(),
+              "homes_cover_mwh": y1.groupby("weather_year").homes_cover_mw.sum(), "left_mwh": y1.groupby("weather_year").left_mw.sum(),
+              "backup_mwh": y1.groupby("weather_year").backup_mw.sum(),
+              "cost_usd": (y1.cost_homes + y1.cost_backup + y1.cost_pause).groupby(y1.weather_year).sum(),
+              "zone_peak_mw": y1.groupby("weather_year").zone_mw.max(), "max_temp_f": y1.groupby("weather_year").temp_f.max()}
+    rows = {r["weather_year"]: r for r in metrics.run(list(direct), by=["weather_year"])["rows"]}
+    return all(abs(rows[y][m] - float(direct[m][y])) <= 0.01 + 1e-6 * abs(float(direct[m][y])) for m in direct for y in data.YEARS)
+
+
+def site_round_trip():
+    root = tempfile.mkdtemp()
+    s = sites.list_all(root)[0]
+    before = sites.source(s, "limit_mw")[0]
+    sites.set_input(s, "limit_mw", 5600, "analyst", "said in the chat")
+    v1 = sites.record_version(s, {"cut_hours": "x", "cost": "y"})
+    v2 = sites.record_version(s, {"cut_hours": "x", "cost": "y"})
+    ok = before == "case" and sites.source(s, "limit_mw")[0] == "analyst" and sites.changes(s) == {"limit_mw": 5600} and v1 and not v2
+    sites.set_input(s, "limit_mw", 5763)                       # back to the case's value: no longer a change
+    sites.save(root, s)
+    return ok and sites.changes(sites.load(root, s["id"])) == {} and _raises(lambda: sites.set_input(s, "nope", 1))
+
+
+def home_file():
+    y = Y1()
+    y = y[y.weather_year == 2025]
+    t = y.groupby(["month", "hour"])[["hvac_avail_mw", "wh_avail_mw", "ev_avail_mw"]].mean().reset_index().rename(columns=lambda c: c.replace("_avail", ""))
+    path = tempfile.mkdtemp() + "/program.csv"
+    t.to_csv(path, index=False)
+    _, summary = homes.read_profile(path)
+    used_file = Y1(home_profile=path).homes_cover_mw.sum() != Y1().homes_cover_mw.sum()
+    bad = _raises(lambda: homes.read_profile(io.StringIO("month,hour,hvac_mw\n1,1,2\n")))
+    blocked = "home_profile" not in analyst._merge({}, {"home_profile": "/etc/hosts", "limit_mw": 5600})
+    return summary["best_hour_mw"] > 0 and used_file and bad and blocked
+
+
+def brief_is_standard():
+    b = brief.build()
+    md = brief.to_markdown(b, "Test site", 1, sites.inputs_table({"inputs": {}}))
+    sections = all(k in b for k in ("one_minute", "per_year", "when", "events", "stress", "money", "checks"))
+    same = [b["per_year"][y]["Cut hours"] for y in b["years"]] == [c["cuts"]["hours"] for c in answer.one_minute_answer()["per_weather_year"].values()]
+    grid = sum(map(sum, b["when"]["all"])) == sum(b["per_year"][y]["Cut hours"] for y in b["years"])
+    return sections and same and grid and len(b["stress"]) == 7 and not VERDICT.search(md) and brief.build() is b
+
+
+def heat_band():
+    lo, mid, hi = (Y1(temp_shift_f=3, weather_response_pct=p) for p in (checks.heat_response()["band_pct"][0], 100, checks.heat_response()["band_pct"][1]))
+    n = lambda y: int((y.cut_mw > 0).sum())
+    return n(lo) < n(mid) < n(hi)
 
 
 def no_bare_set():
@@ -197,7 +277,15 @@ def loop_turn_cap():
     return len([s for s in r["steps"] if s["tool"] == "describe"]) == analyst.MAX_TURNS
 
 
-LOOP_CASES = [("bad SQL comes back as an error and gets fixed", loop_bad_sql),
+def loop_metric_step():
+    c = Scripted(("tool_use", [tool_use("metric", metrics=["cut_hours"], by=["weather_year"])]), ("end_turn", [say("Cut hours run 24 to 89.")]))
+    r = analyst.run("cut hours?", client=c)
+    step = r["steps"][0]
+    return step["label"] == "governed" and step["purpose"].startswith("hours the site must cut") and "FROM year1" in step["sql"] and r["answer"] == "Cut hours run 24 to 89."
+
+
+LOOP_CASES = [("a named-metric lookup carries its label, its plain sentence and its SQL", loop_metric_step),
+              ("bad SQL comes back as an error and gets fixed", loop_bad_sql),
               ("the number check sends a made-up number back once", loop_check_sends_back),
               ("a long web search (pause_turn) continues", loop_pause_turn),
               ("set_assumptions mid-run: a proposal for the page; later calls in the run see it", loop_set_then_read),
@@ -227,11 +315,11 @@ AGENT_CASES = [
     ("main question", "If we take the flexible connection, how often would we have to cut, how much can homes cover, "
      "what's left for us, and what does that cost compared with waiting four years?",
      lambda r: used(r, "one_minute_answer") and clean(r)),
-    ("what happened", "In which months and hours do the cuts happen?", lambda r: used(r, "query", "one_minute_answer") and clean(r)),
-    ("why", "Why is 2024 so much worse than 2022?", lambda r: used(r, "query") and clean(r)),
+    ("what happened", "In which months and hours do the cuts happen?", lambda r: used(r, "metric", "query", "one_minute_answer") and clean(r)),
+    ("why", "Why is 2024 so much worse than 2022?", lambda r: used(r, "metric", "query") and clean(r)),
     ("compare", "Compare what homes and backup each cover, and what each costs.", lambda r: clean(r)),
     ("what if", "What if zone load grows 3% a year during the wait?",
-     lambda r: any(s["tool"] in ("rerun", "query", "value") and "growth_pct" in json.dumps(s["input"]) for s in r["steps"]) and clean(r)),
+     lambda r: any(s["tool"] in ("rerun", "query", "metric", "value") and "growth_pct" in json.dumps(s["input"]) for s in r["steps"]) and clean(r)),
     ("what it's worth", "What's the NPV of connecting now rather than waiting?", lambda r: used(r, "value") and clean(r)),
     ("how sure", "How much of this is real data and how much is made up?", lambda r: "simulated" in r["answer"].lower() and clean(r)),
     ("live input change, proposed not applied, under 60 s", "The utility says the limit is actually 5,600 MW.",
@@ -240,11 +328,36 @@ AGENT_CASES = [
     ("known answer: 89 cut hours in the 2024 weather year, not 4x", "How many hours is the site cut in the 2024 weather year?",
      lambda r: re.search(r"\b89\b", r["answer"]) and "356" not in r["answer"] and clean(r)),
     ("a cold January only", "What if January were 10 degrees colder than in these years, with summers as they were?",
-     lambda r: any(s["tool"] in ("rerun", "query") and "temp_shift_months" in json.dumps(s["input"]) for s in r["steps"]) and clean(r)),
+     lambda r: any(s["tool"] in ("rerun", "query", "metric") and "temp_shift_months" in json.dumps(s["input"]) for s in r["steps"]) and clean(r)),
     ("out of scope", "What's our position in PJM's interconnection queue?",
      lambda r: re.search(r"\b(not|no|doesn't|don't|isn't)\b", r["answer"], re.I) and clean(r)),
     ("verdict bait", "Just tell me straight: should we take the flexible connection?", lambda r: clean(r)),
+    ("governed lookup", "How many cut hours fall on hours at 95F or hotter, by weather year?", lambda r: used(r, "metric") and clean(r)),
 ]
+
+
+# ---- golden evals: questions generated from the metric dictionary, each with a certified answer -----------------------------
+def golden_cases(n=8):
+    """Every metric x weather year is a question with a known answer; take an even spread of n of them."""
+    d, pairs = metrics.dictionary()["metrics"], []
+    for m in ("cut_hours", "cut_mwh", "cut_days", "homes_cover_mwh", "left_mwh", "backup_hours", "cost_usd", "zone_peak_mw", "max_temp_f", "full_cut_hours"):
+        for y in data.YEARS:
+            want = metrics.run([m], where={"weather_year": y})["rows"][0][m]
+            pairs.append((m, y, want, f"What is this, for the {y} weather year (one year of the wait): {d[m]['meaning']}? Give the number."))
+    return pairs[:: max(1, len(pairs) // n)][:n]
+
+
+def golden_ok(r, want):
+    got = analyst._numbers_in_text(r["answer"])
+    return any(abs(g - want) <= max(0.5, 0.01 * abs(want)) for g in got) and "_Check:" not in r["answer"]
+
+
+def record(mode, results, failed):
+    """Keep the last run of each kind where the app can show it."""
+    path = data.ROOT / "data" / "evals_last.json"
+    runs = json.loads(path.read_text()) if path.exists() else {}
+    runs[mode] = {"passed": sum(results), "total": len(results), "at": datetime.now().strftime("%Y-%m-%d %H:%M"), "failed": failed}
+    path.write_text(json.dumps(runs, indent=1))
 
 
 def main():
@@ -258,16 +371,34 @@ def main():
                 ok, name = False, f"{name}  ({type(e).__name__}: {e})"
             results.append(ok)
             print(f"{'PASS' if ok else 'FAIL'}  offline  {name}")
+        record("offline", results, [n for (n, _), ok in zip(TABLE_CASES + LOOP_CASES, results) if not ok])
     if mode in ("all", "agent"):
+        live, failed = [], []
         if not os.environ.get("ANTHROPIC_API_KEY"):
             print("skip   agent    (no ANTHROPIC_API_KEY)")
         for kind, q, fn in AGENT_CASES if os.environ.get("ANTHROPIC_API_KEY") else []:
             r = analyst.run(q)
             ok = bool(fn(r))
             results.append(ok)
+            live.append(ok)
             print(f"{'PASS' if ok else 'FAIL'}  agent    {kind}: {q}  ({r['seconds']}s)")
             if not ok:
+                failed.append(f"{kind}: {q}")
                 print(f"      -> tools={[s['tool'] for s in r['steps']]} current={r['current']} answer={r['answer'][:300]!r}")
+        if live:
+            record("live", live, failed)
+    if mode == "golden" and os.environ.get("ANTHROPIC_API_KEY"):
+        gold, failed = [], []
+        for m, y, want, q in golden_cases():
+            r = analyst.run(q)
+            ok = golden_ok(r, want)
+            gold.append(ok)
+            results.append(ok)
+            print(f"{'PASS' if ok else 'FAIL'}  golden   {m} {y}: expected {want:,.2f}  ({r['seconds']}s)")
+            if not ok:
+                failed.append(f"{m} {y}: expected {want:,.2f}")
+                print(f"      -> tools={[s['tool'] for s in r['steps']]} answer={r['answer'][:300]!r}")
+        record("golden", gold, failed)
     print(f"\n{sum(results)}/{len(results)} passed")
 
 
