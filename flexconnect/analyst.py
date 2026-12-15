@@ -196,7 +196,14 @@ def _client():
     tool (ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN); the SDK would pick those up and the key would be refused."""
     for name in ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"):
         os.environ.pop(name, None)
-    return anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
+    return anthropic.Anthropic(api_key=clean_key(os.environ.get("ANTHROPIC_API_KEY")))
+
+
+def clean_key(value):
+    """The Anthropic key inside whatever was pasted: quotes, spaces or the whole 'NAME = "..."' line around it are
+    dropped. None if there is no key in it (the API then answers 401 Invalid bearer token)."""
+    m = re.search(r"sk-ant-[A-Za-z0-9_\-]+", value or "")
+    return m.group(0) if m else None
 
 
 def run(question, history=None, client=None, verbose=False, current=None):

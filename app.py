@@ -36,6 +36,10 @@ try:                                                   # Streamlit Cloud keeps t
             os.environ[_k] = str(st.secrets[_k])
 except Exception:
     pass
+_raw_key = os.environ.get("ANTHROPIC_API_KEY")
+KEY_PROBLEM = bool(_raw_key) and analyst.clean_key(_raw_key) is None     # something is set, but it isn't a key
+if _raw_key and not KEY_PROBLEM:
+    os.environ["ANTHROPIC_API_KEY"] = analyst.clean_key(_raw_key)        # drop stray quotes or a pasted "NAME = " part
 PUBLIC = os.environ.get("PUBLIC_MODE") == "1"
 MAX_QUESTIONS = int(os.environ.get("MAX_QUESTIONS_PER_VISITOR", "15"))
 
@@ -214,7 +218,7 @@ with right:
 
 # ---- left: the analyst ------------------------------------------------------------------------------------------------------
 with left:
-    has_key = bool(os.environ.get("ANTHROPIC_API_KEY"))
+    has_key = bool(os.environ.get("ANTHROPIC_API_KEY")) and not KEY_PROBLEM
     box = st.container(height=640)
     with box:
         if not ss.chat:
@@ -233,7 +237,10 @@ with left:
                             detail = inp.get("sql") or json.dumps(inp.get("changes") or inp, default=str)
                             st.markdown(f"- `{s['tool']}`" + (f": {detail[:400]}" if detail and detail != "{}" else "")
                                         + (f" · error: {s['error'][:200]}" if s.get("error") else ""))
-    if not has_key:
+    if KEY_PROBLEM:
+        st.warning("The ANTHROPIC_API_KEY secret is set but doesn't contain an Anthropic key (one starts with sk-ant-). "
+                   "Fix it in the host's secrets. The panel works without it.")
+    elif not has_key:
         st.info("The analyst needs ANTHROPIC_API_KEY (shell, .env, or the host's secrets). The panel works without it.")
     limit_hit = PUBLIC and ss.asked >= MAX_QUESTIONS
     if limit_hit:
