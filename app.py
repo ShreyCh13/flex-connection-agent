@@ -18,6 +18,14 @@ from flexconnect import agent, charts, data, inputs, sites, tools
 
 st.set_page_config(page_title="Flexible connection deal analyst", layout="wide")
 
+# On Streamlit Cloud the key and settings live in st.secrets; copy them into the environment the agent reads.
+try:
+    for _k in ("ANTHROPIC_API_KEY", "PUBLIC_MODE", "MAX_QUESTIONS_PER_VISITOR"):
+        if _k in st.secrets and not os.environ.get(_k):
+            os.environ[_k] = str(st.secrets[_k])
+except Exception:                                              # no secrets file locally: use the shell or .env
+    pass
+
 # Public mode (PUBLIC_MODE=1 as a host secret): each visitor gets a private copy of the example sites, and questions
 # to the analyst are capped per visitor.
 PUBLIC = os.environ.get("PUBLIC_MODE") == "1"
