@@ -74,9 +74,9 @@ def query(sql, changes=None):
 
 
 def _months(s):
-    """MWh by month, largest first, as 'Jul 4,210'."""
+    """MWh by month, largest first: {"Jul": 4210, ...}."""
     g = s[s > 0.5].round().astype(int)
-    return [f"{MONTHS[m - 1]} {v:,}" for m, v in g.sort_values(ascending=False).items()]
+    return {MONTHS[m - 1]: int(v) for m, v in g.sort_values(ascending=False).items()}
 
 
 def _case(f, a):
@@ -122,8 +122,9 @@ def one_minute_answer(changes=None):
         "per_weather_year": cases,
         "wait_total_usd": {"flexible_by_weather_year": {y: _r(h[h.weather_year == y][["cost_homes", "cost_backup", "cost_pause"]].sum().sum())
                                                        for y in cases}},
-        "range_across_weather_years": {"cut_hours": rng("cuts.hours"), "cut_mwh": rng("cuts.mwh"),
-                                       "homes_mwh_covered": rng("homes.mwh_covered"), "left_mwh": rng("left_for_data_center.mwh"),
+        "range_across_weather_years": {"cut_hours": rng("cuts.hours"), "cut_mwh": rng("cuts.mwh"), "cut_days": rng("cuts.days"),
+                                       "homes_mwh_covered": rng("homes.mwh_covered"), "homes_share_of_cut_pct": rng("homes.share_of_cut_pct"),
+                                       "left_mwh": rng("left_for_data_center.mwh"), "left_hours": rng("left_for_data_center.hours"),
                                        "flexible_cost_per_year_usd": [min(per_year.values()), max(per_year.values())]},
         "against_waiting": {
             "waiting_margin_lost_per_year_usd": _r(wait_cost),

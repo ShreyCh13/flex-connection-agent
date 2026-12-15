@@ -21,7 +21,7 @@ import io
 import tempfile
 from datetime import datetime
 
-from flexconnect import analyst, answer, brief, checks, data, homes, metrics, sites, table
+from flexconnect import analyst, answer, brief, checks, data, feedback, homes, metrics, refs, sites, table
 
 A = table.assumptions
 H = lambda **c: table.hours(A(**c))
@@ -83,8 +83,7 @@ TABLE_CASES = [
     ("SQL: file reads, writes, other statements and chains are refused", lambda: all(blocked(q) for q in (
         "select * from read_csv('/etc/hosts')", "COPY hours TO '/tmp/x.csv'", "drop table hours", "select 1; select 2"))),
     ("unknown assumption is refused", lambda: _raises(lambda: A(nope=1))),
-    ("check: catches a made-up number, passes labels, signs and years", lambda: analyst.check(
-        "Cut 89 hours in 2024; NPV fell by $15.7M; at $300/MWh; plus 123,456 MWh", [{"h": 89, "d": -15_700_000, "$300/MWh": 1}], "q") == [123456.0]),
+    ("numbers by reference: tags fill in with their source; typed numbers and made-up tags are caught", lambda: by_reference()),
     ("set_assumptions: proposes (not applied), null resets, impact per weather year", lambda: (lambda o_n: o_n[1] == {"limit_mw": 5663}
         and list(o_n[0]["ui"]) == ["propose"] and o_n[0]["ui"]["propose"]["set"] == {"limit_mw": 5663}
         and o_n[0]["status"].startswith("proposed") and set(o_n[0]["ui"]["propose"]["impact"]) == set(data.YEARS)
@@ -120,6 +119,7 @@ TABLE_CASES = [
     ("the brief has its standard sections, matches the one-minute answer, and has no verdict", lambda: brief_is_standard()),
     ("sites: sources follow an input, versions record changes, defaults are not changes", lambda: site_round_trip()),
     ("a home program's own file: read, validated, used; the analyst cannot set it", lambda: home_file()),
+    ("the learning loop: a flagged answer becomes a test; an approved lookup is kept once", lambda: feedback_loop()),
     ("pins keep only the analyst's own changes, so they follow the app", lambda: analyst._call("show", {"title": "t", "sql": "select * from yearly",
         "kind": "table", "purpose": "p"}, {"limit_mw": 5600})[0]["ui"]["pin"]["changes"] == {}),
     ("show: pins a chart spec with its query", lambda: analyst._call("show", {"title": "t", "sql": "select month, sum(cut_mw) m from hours group by 1",
@@ -181,6 +181,38 @@ def heat_band():
     return n(lo) < n(mid) < n(hi)
 
 
+def by_reference():
+    ledger = {}
+    seen = refs.tag({"rows": [{"weather_year": 2024, "cut_hours": 89.0, "cost_usd": 3110973.4}], "change": -15_700_000, "note": "200 MW x 8,760 h"}, ledger, 0)
+    row = seen["rows"][0]
+    tagged = row["weather_year"] == 2024 and row["cut_hours"] == "89.0 {{n1}}" and len(ledger) == 3        # the year is context, not a fact
+    text = "In 2024: {{n1}} hours, ${{n2}} ({{n2:full}}), fell by {{n3:abs}}. EIA-930; 4 h a day; 8,760 h; the 5,600 MW limit; a made-up 777 and {{n99}}."
+    typed, unknown = refs.problems(text, ledger, refs.allowed_numbers(["the limit is 5,600 MW"], [seen]))
+    filled, used = refs.fill(text, ledger)
+    return (tagged and typed == [777.0] and unknown == ["n99"] and "89 hours, $3.1M ($3,110,973), fell by 15,700,000" in filled
+            and [u["shown"] for u in used] == ["89", "$3.1M", "15,700,000"] and used[0]["what"].startswith("hours the site must cut") and used[0]["step"] == 0)
+
+
+def feedback_loop():
+    root = tempfile.mkdtemp()
+    s = sites.list_all(root)[0]
+    msg = {"content": "The site is cut 356 hours.", "question": "How many cut hours in 2024?", "steps": [{"tool": "query", "input": {}, "label": "exploratory"}]}
+    item = feedback.add(root, s, msg, "counted every wait year")
+    t = feedback.to_test(root, item["id"], ["89"], ["356"])
+    feedback.verify_lookup(root, "cut hours by year", "select * from yearly")
+    feedback.verify_lookup(root, "cut hours by year", "select * from yearly")           # saving twice keeps one
+    still_one_site = [x["id"] for x in sites.list_all(root)] == [s["id"]]            # feedback files are not read as sites
+    return (still_one_site and t["must_contain"] == ["89"] and feedback.queue(root)[0]["status"] == "became a test"
+            and len(feedback.learned_tests(root)) == len(feedback.learned_tests()) + 1 and len(feedback.verified_lookups(root)) == len(feedback.verified_lookups()) + 1)
+
+
+def loop_verified_lookup():
+    sql = "SELECT weather_year, cut_hours FROM yearly"
+    c = Scripted(("tool_use", [tool_use("query", sql=sql + ";", purpose="cut hours by year")]), ("end_turn", [say("Done.")]))
+    r = analyst.run("cut hours?", client=c, verified=[{"purpose": "cut hours by year", "sql": sql}])
+    return r["steps"][0]["label"] == "verified" and "Verified lookups" in c.system
+
+
 def no_bare_set():
     calls = [("set_assumptions", {"changes": {"limit_mw": 5663}}), ("rerun", {"changes": {"limit_mw": 5663}}),
              ("show", {"title": "t", "sql": "select * from yearly", "kind": "table"}), ("one_minute_answer", {}),
@@ -221,9 +253,22 @@ class Scripted:
 
     def create(self, **kw):
         self.seen.append(kw["messages"])
+        self.system = kw["system"]
         r = self.responses.pop(0)
         r = r(kw["messages"]) if callable(r) else r
         return NS(stop_reason=r[0], content=r[1])
+
+
+def tool_json(msgs):
+    """The last tool result the scripted model was shown, as it saw it (with tags)."""
+    for m in reversed(msgs):
+        if isinstance(m["content"], list) and m["content"] and isinstance(m["content"][0], dict) and m["content"][0].get("type") == "tool_result":
+            return json.loads(m["content"][0]["content"])
+    return {}
+
+
+def tag_of(value):
+    return str(value).split()[1]                               # "89 {{n4}}" -> "{{n4}}"
 
 
 def last_results(msgs):
@@ -234,17 +279,17 @@ def loop_bad_sql():
     c = Scripted(("tool_use", [tool_use("query", sql="select nope from hours")]),
                  lambda m: ("tool_use", [tool_use("query", sql="select count(*) n from hours where wait_year = 1")])
                  if last_results(m)[0]["is_error"] else ("end_turn", [say("wrong")]),
-                 ("end_turn", [say("The table has 35,040 hours per wait year.")]))
+                 lambda m: ("end_turn", [say(f"The table has {tag_of(tool_json(m)['rows'][0]['n'])} hours per wait year.")]))
     r = analyst.run("how many hours?", client=c)
     return r["steps"][0]["error"] and not r["steps"][1]["error"] and "35,040" in r["answer"]
 
 
 def loop_check_sends_back():
     c = Scripted(("tool_use", [tool_use("one_minute_answer")]),
-                 ("end_turn", [say("Cuts run 24 to 89 hours, costing $77,777,777.")]),
-                 ("end_turn", [say("Cuts run 24 to 89 hours a year.")]))
+                 ("end_turn", [say("Cuts run 24 to 89 hours, costing $77,777,777.")]),          # typed, and one is made up
+                 lambda m: ("end_turn", [say("Cuts run {} to {} hours a year.".format(*map(tag_of, tool_json(m)["range_across_weather_years"]["cut_hours"])))]))
     r = analyst.run("main question", client=c)
-    return any(s["tool"] == "check" for s in r["steps"]) and "77,777,777" not in r["answer"]
+    return any(s["tool"] == "check" for s in r["steps"]) and r["answer"] == "Cuts run 24 to 89 hours a year." and len(r["numbers"]) == 2
 
 
 def loop_pause_turn():
@@ -257,11 +302,11 @@ def loop_pause_turn():
 def loop_set_then_read():
     c = Scripted(("tool_use", [tool_use("set_assumptions", changes={"limit_mw": 5663})]),
                  ("tool_use", [tool_use("one_minute_answer")]),
-                 lambda m: ("end_turn", [say(f"limit now {json.loads(last_results(m)[0]['content'])['assumptions']['limit_mw']}")]))
+                 lambda m: ("end_turn", [say(f"limit now {tag_of(tool_json(m)['assumptions']['limit_mw'])}")]))
     r = analyst.run("the limit is 5,663", client=c)
     props = [u["propose"] for u in r["ui"] if "propose" in u]
     return (r["current"] == {"limit_mw": 5663} and props and props[0]["set"] == {"limit_mw": 5663}
-            and not any("set" in u for u in r["ui"]) and r["answer"] == "limit now 5663")
+            and not any("set" in u for u in r["ui"]) and r["answer"] == "limit now 5,663")
 
 
 def loop_purpose_kept():
@@ -278,13 +323,15 @@ def loop_turn_cap():
 
 
 def loop_metric_step():
-    c = Scripted(("tool_use", [tool_use("metric", metrics=["cut_hours"], by=["weather_year"])]), ("end_turn", [say("Cut hours run 24 to 89.")]))
+    c = Scripted(("tool_use", [tool_use("metric", metrics=["cut_hours"], by=["weather_year"])]),
+                 lambda m: ("end_turn", [say("Cut hours run {} to {}.".format(*[tag_of(tool_json(m)["rows"][i]["cut_hours"]) for i in (0, 2)]))]))
     r = analyst.run("cut hours?", client=c)
     step = r["steps"][0]
     return step["label"] == "governed" and step["purpose"].startswith("hours the site must cut") and "FROM year1" in step["sql"] and r["answer"] == "Cut hours run 24 to 89."
 
 
 LOOP_CASES = [("a named-metric lookup carries its label, its plain sentence and its SQL", loop_metric_step),
+              ("a verified lookup is shown to the analyst and tagged when reused", loop_verified_lookup),
               ("bad SQL comes back as an error and gets fixed", loop_bad_sql),
               ("the number check sends a made-up number back once", loop_check_sends_back),
               ("a long web search (pause_turn) continues", loop_pause_turn),
@@ -347,9 +394,20 @@ def golden_cases(n=8):
     return pairs[:: max(1, len(pairs) // n)][:n]
 
 
-def golden_ok(r, want):
+def golden_ok(r, want, metric=""):
+    """The certified number is in the answer: as the app formats it ($1.7M), in full, or within 1%."""
     got = analyst._numbers_in_text(r["answer"])
-    return any(abs(g - want) <= max(0.5, 0.01 * abs(want)) for g in got) and "_Check:" not in r["answer"]
+    shown = refs.show(want, metric) in r["answer"] or refs.show(want, metric, "full") in r["answer"]
+    return (shown or any(abs(g - want) <= max(0.5, 0.01 * abs(want)) for g in got)) and "_Check:" not in r["answer"]
+
+
+def learned_cases():
+    """Tests learned from feedback: the answer must contain some things and must not contain others."""
+    out = []
+    for t in feedback.learned_tests(sites.DEFAULT_ROOT):
+        ok = lambda r, t=t: all(x in r["answer"] for x in t["must_contain"]) and not any(x in r["answer"] for x in t["must_not_contain"]) and clean(r)
+        out.append(("learned from feedback", t["question"], ok, t.get("inputs") or {}))
+    return out
 
 
 def record(mode, results, failed):
@@ -376,8 +434,9 @@ def main():
         live, failed = [], []
         if not os.environ.get("ANTHROPIC_API_KEY"):
             print("skip   agent    (no ANTHROPIC_API_KEY)")
-        for kind, q, fn in AGENT_CASES if os.environ.get("ANTHROPIC_API_KEY") else []:
-            r = analyst.run(q)
+        cases = [(k, q, fn, {}) for k, q, fn in AGENT_CASES] + learned_cases()
+        for kind, q, fn, inputs in cases if os.environ.get("ANTHROPIC_API_KEY") else []:
+            r = analyst.run(q, current=inputs)
             ok = bool(fn(r))
             results.append(ok)
             live.append(ok)
@@ -391,7 +450,7 @@ def main():
         gold, failed = [], []
         for m, y, want, q in golden_cases():
             r = analyst.run(q)
-            ok = golden_ok(r, want)
+            ok = golden_ok(r, want, m)
             gold.append(ok)
             results.append(ok)
             print(f"{'PASS' if ok else 'FAIL'}  golden   {m} {y}: expected {want:,.2f}  ({r['seconds']}s)")

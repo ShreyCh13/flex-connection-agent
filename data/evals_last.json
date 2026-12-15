@@ -1,20 +1,22 @@
 {
  "offline": {
-  "passed": 51,
-  "total": 51,
-  "at": "2026-12-15 11:57",
+  "passed": 53,
+  "total": 53,
+  "at": "2026-12-15 12:42",
   "failed": []
  },
  "live": {
-  "passed": 13,
-  "total": 13,
-  "at": "2026-12-15 11:56",
+  "passed": 14,
+  "total": 14,
+  "at": "2026-12-15 12:40",
   "failed": []
  },
  "golden": {
-  "passed": 8,
+  "passed": 7,
   "total": 8,
-  "at": "2026-12-15 11:56",
-  "failed": []
+  "at": "2026-12-15 12:41",
+  "failed": [
+   "cost_usd 2023: expected 1,719,239.17"
+  ]
  }
 }

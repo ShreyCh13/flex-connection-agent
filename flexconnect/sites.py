@@ -48,6 +48,7 @@ def load(root, sid):
 def list_all(root):
     Path(root).mkdir(parents=True, exist_ok=True)
     out = [json.loads(f.read_text()) for f in sorted(Path(root).glob("*.json"))]
+    out = [s for s in out if isinstance(s, dict) and "inputs" in s]           # only site files
     if not out:
         out = [new(root, "Pepco 200 MW (the case)")]
     return sorted(out, key=lambda s: s["created"])

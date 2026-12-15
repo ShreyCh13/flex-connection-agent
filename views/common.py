@@ -9,7 +9,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-from flexconnect import analyst, sites, table
+from flexconnect import analyst, feedback, sites, table
 
 ss = st.session_state
 PAGES = {}                                   # filled by app.py: name -> page, for links between pages
@@ -17,7 +17,7 @@ PUBLIC = os.environ.get("PUBLIC_MODE") == "1"
 MAX_QUESTIONS = int(os.environ.get("MAX_QUESTIONS_PER_VISITOR", "15"))
 TAG = {"Real load": "green", "Simulated": "orange", "Your file": "green", "Calculated": "gray", "Case input": "blue"}
 TRUST = {"certified": ":green-badge[from the brief's own code]", "governed": ":blue-badge[named metric]",
-         "exploratory": ":orange-badge[one-off lookup]"}
+         "exploratory": ":orange-badge[one-off lookup]", "verified": ":green-badge[verified lookup]"}
 STARTERS = ["Walk me through this brief in plain words.",
             "Why are some weather years so much worse than others?",
             "What if summers run hotter than anything in this data?",
@@ -124,13 +124,34 @@ def proposal_card():
             st.rerun()
 
 
+def rate(i, m, key):
+    """Thumbs under an answer. Down: say what is wrong and it joins the queue. Up: a one-off lookup can be kept."""
+    s = site()
+    choice = st.feedback("thumbs", key=f"fb_{key}_{s['id']}_{i}")
+    if choice == 0 and not m.get("flagged"):
+        note = st.text_input("What is wrong with this answer?", key=f"fbnote_{key}_{s['id']}_{i}", placeholder="The 2024 figure should be 89 hours")
+        if st.button("Send to the review queue", key=f"fbsend_{key}_{s['id']}_{i}") and note.strip():
+            feedback.add(root(), s, m, note.strip())
+            m["flagged"] = True
+            save()
+            st.rerun()
+    elif m.get("flagged"):
+        st.caption("In the review queue (Data and checks, Feedback).")
+    elif choice == 1:
+        for step in m.get("steps") or []:
+            if step.get("label") == "exploratory" and step.get("sql") and not step.get("error"):
+                if st.button("Keep this one-off lookup as verified", key=f"fbok_{key}_{s['id']}_{i}_{step['ms']}"):
+                    feedback.verify_lookup(root(), step.get("purpose") or "a lookup", step["sql"])
+                    st.toast("Saved. The analyst will reuse this lookup.")
+
+
 def chat(key, height=560):
     """The conversation for the current site. Same conversation on every page."""
     s = site()
     has_key = bool(os.environ.get("ANTHROPIC_API_KEY")) and not ss.get("key_problem")
     st.markdown("**Analyst**")
     proposal_card()
-    box = st.container(height=height)
+    box = st.container(height=height - (230 if s["proposals"] else 0))       # leave room for the proposal card
     with box:
         if not s["chat"]:
             st.caption("Ask about this site in plain words. It answers from the same data as the brief, runs what-ifs, "
@@ -139,7 +160,7 @@ def chat(key, height=560):
                 if st.button(q, key=f"start_{key}_{n}", disabled=not has_key):
                     ss.queued = q
                     st.rerun()
-        for m in s["chat"]:
+        for i, m in enumerate(s["chat"]):
             with st.chat_message(m["role"]):
                 st.markdown(m["content"])
                 if m.get("steps"):
@@ -149,6 +170,16 @@ def chat(key, height=560):
                             sql = step.get("sql") or (step.get("input") or {}).get("sql")
                             if sql:
                                 st.caption(f"`{sql[:600]}`")
+                if m.get("numbers"):
+                    with st.expander(f"Where each number came from ({len(m['numbers'])})"):
+                        st.caption("The analyst does not type numbers from the data. It points at a result, and code fills the number in.")
+                        for k, step in enumerate(m.get("steps") or []):
+                            mine = [n for n in m["numbers"] if n["step"] == k]
+                            if mine:
+                                st.markdown(f"**{step_line(step)}**")
+                                st.markdown("\n".join(f"- **{n['shown']}** · {n['what']}" for n in mine))
+                if m["role"] == "assistant" and m.get("steps"):
+                    rate(i, m, key)
     if ss.get("key_problem"):
         st.warning("The ANTHROPIC_API_KEY secret is set but doesn't contain an Anthropic key (one starts with sk-ant-).")
     elif not has_key:
@@ -166,11 +197,12 @@ def chat(key, height=560):
                 st.markdown(question)
             with st.chat_message("assistant"), st.spinner("Working it out from the data…"):
                 try:
-                    r = analyst.run(question, history=history, current=sites.changes(s))
+                    r = analyst.run(question, history=history, current=sites.changes(s), verified=feedback.verified_lookups(root()))
                 except Exception as e:
                     r = {"answer": f"Something went wrong: {type(e).__name__}: {e}", "steps": [], "ui": [], "seconds": 0}
         ss.asked = ss.get("asked", 0) + 1
-        s["chat"].append({"role": "assistant", "content": r["answer"] or "(no answer)", "steps": r["steps"], "seconds": r["seconds"]})
+        s["chat"].append({"role": "assistant", "content": r["answer"] or "(no answer)", "steps": r["steps"], "seconds": r["seconds"],
+                          "numbers": r.get("numbers", []), "question": question})
         for act in r.get("ui", []):
             if "propose" in act:
                 s["proposals"] = [act["propose"]]                 # a second proposal replaces the first

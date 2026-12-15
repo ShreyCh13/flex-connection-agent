@@ -14,7 +14,8 @@ The loop: Claude picks a tool -> code runs it -> the result goes back -> repeat 
   show                pin a chart or table to the app's side panel
   web_search          outside facts only (Anthropic server tool)
 Every tool takes `changes` to the assumptions; the app's current assumptions ride underneath every call.
-Checks: every number in the answer must appear in a tool result (one chance to fix); every run is traced.
+Numbers by reference (refs.py): every number in a tool result carries a tag; the model writes the tag and code
+fills in the number, so each number in an answer is tied to the step it came from. One chance to fix; all traced.
 No verdicts: the analyst lays out what the data says across cases and what it can't say; the developer decides.
 """
 import json
@@ -26,7 +27,7 @@ from pathlib import Path
 
 import anthropic
 
-from . import answer, metrics, table
+from . import answer, metrics, refs, table
 
 ROOT = Path(__file__).resolve().parent.parent
 if not os.environ.get("ANTHROPIC_API_KEY") and (ROOT / ".env").exists():          # read a local .env, never print it
@@ -71,7 +72,14 @@ developer's numbers when given. Keep it high level: no tax, debt or financing st
 - When a picture would help (a week of load against the limit, cuts by month, a comparison), call show with a query \
 and a chart type; it appears in the side panel. Mention it in a few words.
 - To dig into a changed case, pass the same changes to query.
-- Every number you write must come from a tool result. Don't do arithmetic in your head; ask the table.
+- Numbers by reference. In every tool result each number is followed by a tag, like 89 {{n12}}. To state a number \
+from the data, write ONLY its tag: "the site is cut for {{n12}} hours". The app replaces the tag with the number, \
+formatted (money comes as $3.1M; write {{n12:full}} for every digit, {{n12:abs}} to drop a minus sign when your words \
+already say "fell by"). Never type such a number yourself, and never do arithmetic in your head: if a number has no \
+tag, get it from a tool. You may type years, dates, times of day, small counts, and numbers the developer or the case \
+gave. In a table of rows, the columns that say which row it is (weather_year, month, hour, date) have no tag: type them.
+- A range is the lowest and highest across the weather years. Take it from the tool's own range (range_across_weather_years, \
+or ask metric for it); never build one by picking two per-year numbers yourself. If no range is given, list every year.
 - Give numbers per weather year or as a range. Never pick a "likely" year, and never give a verdict, score or \
 recommendation like "take it", and no judging words about the results ("large", "small", "fine", "worrying", \
 "only"). Lay out the numbers; the developer decides. "Cheapest" is just the arithmetic.
@@ -141,44 +149,8 @@ LABEL = {"one_minute_answer": "certified", "value": "certified", "rerun": "certi
          "metric": "governed", "query": "exploratory", "show": "exploratory"}
 
 
-# ---- the number check: every number in the answer must come from a tool ----------------------------------------------
-NUM = re.compile(r"\$?(\d[\d,]*\.?\d*)\s*(%|[kKmMbB]\b|billion|million|thousand)?")
-SCALE = {"k": 1e3, "K": 1e3, "thousand": 1e3, "m": 1e6, "M": 1e6, "million": 1e6, "b": 1e9, "B": 1e9, "billion": 1e9}
-
-
-def _numbers_in_text(text):
-    out = []
-    for raw, unit in NUM.findall(text):
-        try:
-            out.append(abs(float(raw.replace(",", ""))) * SCALE.get(unit, 1))
-        except ValueError:
-            pass
-    return out
-
-
-def _numbers(obj, found):
-    if isinstance(obj, bool):
-        return found
-    if isinstance(obj, (int, float)):
-        found.append(abs(float(obj)))
-    elif isinstance(obj, dict):
-        for k, v in obj.items():
-            found.extend(_numbers_in_text(str(k)))           # labels count too ("$300/MWh")
-            _numbers(v, found)
-    elif isinstance(obj, list):
-        for v in obj:
-            _numbers(v, found)
-    elif isinstance(obj, str):
-        found.extend(_numbers_in_text(obj))
-    return found
-
-
-def check(text, outputs, question):
-    """Numbers in the answer that no tool returned, within 2% (years, hours of day and small counts excepted).
-    Signs are ignored: answers say 'fell by $15.7M' for a change of -15,700,000."""
-    seen = _numbers(outputs, []) + _numbers_in_text(question)
-    near = lambda v: any(abs(v - s) <= max(0.5, 0.02 * s) for s in seen)
-    return sorted({v for v in _numbers_in_text(text) if v > 24 and not 1990 <= v <= 2100 and not near(v)})
+# ---- the old-style check, kept for callers that want numbers out of a piece of text ----------------------------------
+_numbers_in_text = refs.numbers_in
 
 
 # ---- running tools ---------------------------------------------------------------------------------------------------
@@ -241,17 +213,26 @@ def clean_key(value):
     return m.group(0) if m else None
 
 
-def run(question, history=None, client=None, verbose=False, current=None):
+def run(question, history=None, client=None, verbose=False, current=None, verified=None):
     """Answer one question. history: earlier turns of this chat (plain text). current: the app's assumption changes.
-    Returns the answer, the steps, the page actions for the app (set assumptions, pin), and the time taken."""
+    verified: one-off lookups a person approved ({"purpose", "sql"}); the analyst reuses their SQL exactly.
+    Returns the answer, the steps, the numbers it used, the page actions for the app, and the time taken."""
+    system = SYSTEM
+    if verified:
+        system += ("\n\nVerified lookups (a person approved these; when a question matches one, call query with exactly "
+                   "this SQL):\n" + "\n".join(f"- {v['purpose']}: {v['sql']}" for v in verified))
+    known_sql = {" ".join(v["sql"].split()).rstrip(";").lower() for v in (verified or [])}
     client = client or _client()
     current = dict(current or {})
     note = f"[Current assumptions changed from the case's values: {json.dumps(current)}]\n\n" if current else ""
     messages = list(history or []) + [{"role": "user", "content": note + question}]
-    steps, outputs, ui, checked, started, text = [], [], [], False, time.time(), ""
+    steps, outputs, ui, checked, started, text, used = [], [], [], False, time.time(), "", []
+    ledger = {}                                          # every tagged number: its value, what it is, which step
+    said = [question, SYSTEM] + [m["content"] for m in (history or []) if isinstance(m.get("content"), str)]
+    said.append(json.dumps(table.assumptions(**_merge(current, None)), default=str))     # the case's own inputs may be typed
     for turn in range(MAX_TURNS):
         resp = client.beta.messages.create(
-            model=MODEL, max_tokens=16000, system=SYSTEM, tools=TOOL_SPECS + [WEB_SEARCH], messages=messages,
+            model=MODEL, max_tokens=16000, system=system, tools=TOOL_SPECS + [WEB_SEARCH], messages=messages,
             output_config={"effort": "medium"},
             betas=["server-side-fallback-2026-07-01"], fallbacks="default")
         messages.append({"role": "assistant", "content": resp.content})
@@ -268,17 +249,22 @@ def run(question, history=None, client=None, verbose=False, current=None):
             continue
         calls = [b for b in resp.content if b.type == "tool_use"]
         if not calls:                                                # Claude has written its answer
-            text = "".join(b.text for b in resp.content if b.type == "text").strip()
-            loose = check(text, outputs, question)
-            if loose and not checked:                                # send it back once
+            raw = "".join(b.text for b in resp.content if b.type == "text").strip()
+            inputs = [json.dumps(s_["input"], default=str) for s_ in steps]
+            typed, unknown = refs.problems(raw, ledger, refs.allowed_numbers(said + inputs, outputs))
+            if (typed or unknown) and not checked:                   # send it back once
                 checked = True
-                steps.append({"tool": "check", "input": {"not_in_any_tool_result": loose}})
-                messages.append({"role": "user", "content": f"Check failed: these numbers are not in any tool result: "
-                                 f"{loose}. Get them from a tool (query) or drop them. Then write the full answer again for the "
-                                 f"developer, as if for the first time: don't mention this check."})
+                steps.append({"tool": "check", "input": {"not_in_any_tool_result": typed, "unknown_tags": unknown}})
+                messages.append({"role": "user", "content":
+                                 (f"These numbers were typed instead of referenced: {typed}. " if typed else "")
+                                 + (f"These tags do not exist: {unknown}. " if unknown else "")
+                                 + "Every number from the data must be written as its tag (the {{n...}} right after it in "
+                                 "the tool result). A number with no tag needs a tool call first, or drop it. Then write the "
+                                 "full answer again for the developer, as if for the first time: don't mention this check."})
                 continue
-            if loose:
-                text += f"\n\n_Check: {loose} could not be traced to a tool result._"
+            text, used = refs.fill(raw, ledger)
+            if typed or unknown:
+                text += f"\n\n_Check: {typed + unknown} could not be traced to a tool result._"
             break
         results = []
         for b in calls:
@@ -294,16 +280,18 @@ def run(question, history=None, client=None, verbose=False, current=None):
             if out.get("ui"):
                 ui.append(out["ui"])
             outputs.append(out)
-            steps.append({"tool": b.name, "input": dict(b.input), "label": LABEL.get(b.name),
+            reused = b.name == "query" and " ".join(str((b.input or {}).get("sql", "")).split()).rstrip(";").lower() in known_sql
+            steps.append({"tool": b.name, "input": dict(b.input), "label": "verified" if reused else LABEL.get(b.name),
                           "purpose": (b.input or {}).get("purpose") or out.get("asked"), "sql": out.get("sql") or (b.input or {}).get("sql"),
                           "changed": out.get("changed_assumptions"), "ms": round(1000 * (time.time() - t0)),
                           "error": out.get("error")})
             if verbose:
                 print(f"[{turn}] {b.name} {json.dumps(dict(b.input))[:160]}" + (f"  ERROR {out['error'][:120]}" if out.get("error") else ""))
-            results.append({"type": "tool_result", "tool_use_id": b.id, "content": json.dumps(out, default=str),
-                            "is_error": "error" in out})
+            results.append({"type": "tool_result", "tool_use_id": b.id, "is_error": "error" in out,
+                            "content": json.dumps(refs.tag(out, ledger, len(steps) - 1), default=str)})
         messages.append({"role": "user", "content": results})
-    result = {"answer": text, "steps": steps, "ui": ui, "current": current, "seconds": round(time.time() - started, 1)}
+    result = {"answer": text, "steps": steps, "numbers": used, "ui": ui, "current": current,
+              "seconds": round(time.time() - started, 1)}
     _trace({"time": datetime.now().isoformat(timespec="seconds"), "question": question, **result})
     return result
 

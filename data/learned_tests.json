@@ -1,0 +1,5 @@
+[
+ {"question": "How many hours is the site cut in the 2024 weather year?", "inputs": {}, "must_contain": ["89"], "must_not_contain": ["356"],
+  "why": "The hourly table holds four identical wait years. A lookup that forgot to pick one counted every hour four times (356).",
+  "learned": "2026-12-15"}
+]
