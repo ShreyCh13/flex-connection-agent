@@ -1,5 +1,8 @@
 # Flexible connection analyst
 
+**New here? Start with the plain-English [walkthrough](docs/WALKTHROUGH.md):** how the agent works, what every file
+does, and a 7-minute demo script.
+
 An analyst agent for a data center developer weighing a **flexible grid connection**. The site connects now instead
 of waiting about four years for a network upgrade. In any hour where zone load plus the site would exceed the zone's
 limit, the site must cut its grid draw by the excess. Enrolled homes (air conditioning and heating, water heaters, EV
