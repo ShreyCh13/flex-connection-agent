@@ -64,7 +64,7 @@ def run_year(zone, fcst, p, flex):
 
     left = _dc_cut_after_homes(over, homes, dc, rule)
     backup = np.minimum(left, p["backup_mw"]) if p["backup_cost"] <= p["pause_cost"] else np.zeros_like(left)
-    cap = p["backup_hour_cap"]
+    cap = p["permit_hours"]                                            # backup may run only this many hours a year
     if cap is not None and (backup > 0).sum() > cap:                    # keep backup for the biggest hours
         flat = backup.ravel().copy()
         used = np.flatnonzero(flat > 0)
@@ -72,6 +72,13 @@ def run_year(zone, fcst, p, flex):
         backup = flat.reshape(backup.shape)
     return {"over": over, "cut": cut, "zone_over": np.clip(zone - limit, 0, None), "homes": homes,
             "homes_useful": cut - left, "left": left, "backup": backup, "pause": left - backup}
+
+
+def _longest_run(mask):
+    """Longest stretch of consecutive True values (hours in a row, or days in a row)."""
+    m = np.diff(np.concatenate([[0], mask.astype(int), [0]]))
+    starts, ends = np.flatnonzero(m == 1), np.flatnonzero(m == -1)
+    return int((ends - starts).max()) if len(starts) else 0
 
 
 def totals(r, p):
@@ -84,6 +91,9 @@ def totals(r, p):
          "cost_homes": mwh(r["homes"]) * p["home_cost"], "cost_backup": mwh(r["backup"]) * p["backup_cost"],
          "cost_pause": mwh(r["pause"]) * p["pause_cost"]}
     t["cost_total"] = t["cost_homes"] + t["cost_backup"] + t["cost_pause"]
+    t["longest_event_h"] = _longest_run(r["cut"].ravel() > 1e-6)          # hours in a row the site must cut
+    t["longest_day_run"] = _longest_run(r["cut"].sum(1) > 1e-6)           # cut days in a row
+    t["grid_energy_kept_pct"] = 100 * (1 - t["left_mwh"] / (p["dc_mw"] * 8760))
     return t
 
 

@@ -12,9 +12,9 @@ from flexconnect import tools
 mcp = MCPServer("flexconnect")
 
 # Each function's docstring becomes the tool description.
-for fn in (tools.find_zone, tools.list_sites, tools.get_site, tools.create_site, tools.set_input, tools.analyze,
-           tools.breakdown, tools.cut_days, tools.day_detail, tools.cover_options, tools.yearly_outlook,
-           tools.sensitivity, tools.compare_sites, tools.data_check):
+for fn in (tools.analyze, tools.compare, tools.what_would_flip, tools.solve_for, tools.worst_week, tools.homes_curve,
+           tools.day_detail, tools.cut_days, tools.breakdown, tools.yearly_outlook, tools.compare_sites, tools.data_check,
+           tools.find_zone, tools.list_sites, tools.get_site, tools.create_site, tools.propose_input):
     mcp.tool()(fn)
 
 if __name__ == "__main__":

@@ -9,14 +9,14 @@
       "note": "given at setup",
       "set_on": "2026-12-14"
     },
-    "backup_hour_cap": {
-      "value": 100,
-      "note": "air permit, illustrative",
-      "set_on": "2026-12-14"
-    },
     "growth_pct": {
       "value": 2.0,
       "note": "illustrative: zone growth",
+      "set_on": "2026-12-14"
+    },
+    "permit_hours": {
+      "value": 100,
+      "note": "air permit, illustrative",
       "set_on": "2026-12-14"
     }
   },

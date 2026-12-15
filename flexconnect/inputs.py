@@ -33,6 +33,12 @@ INPUTS = [
     Input("wait_years", "Upgrade wait", "simple", 4, "years", "How long the full connection would take.", 1, 10),
     Input("pause_cost", "Pausing compute", "simple", 600, "$/MWh", "Margin lost per MWh not run. Also prices the cost of waiting.", 0, 10000),
     Input("backup_cost", "Onsite backup", "simple", 250, "$/MWh", "Fuel and running cost of onsite generation.", 0, 10000),
+    Input("permit_hours", "Backup permit line", "simple", 50, "h/yr",
+          "Hours a year the air permit lets backup run for this. 50 is a placeholder: confirm with your permit "
+          "(EPA allows emergency engines up to 100 h/yr in total). Hours past the line are covered by pausing compute.", 0, 8760),
+    Input("energy_floor_pct", "Least grid energy the site accepts", "advanced", 99.0, "%",
+          "If the worst year leaves the site less of its energy from the grid than this, the offer doesn't work as is. "
+          "99% follows research that frames flexible load as up to about 1% curtailment.", 50, 100),
     Input("home_cost", "Home turn-down", "advanced", 150, "$/MWh", "What the home program charges per MWh turned down.", 0, 10000),
     Input("home_flex_peak_mw", "Home flex at its best hour", "advanced", None, "MW",
           "Default: the sample program (66 MW in a 6.1 GW zone) scaled to this zone. Replace with the program's enrolled MW, "
@@ -42,8 +48,7 @@ INPUTS = [
           "brief: every home MW is one MW the site does not cut. physical: when the zone alone is over the limit, homes "
           "cannot reduce the site's cut.", choices=("brief", "physical")),
     Input("backup_mw", "Backup capacity", "advanced", None, "MW", "Default: the full site, as most data centers carry.", 0, 5000),
-    Input("backup_hour_cap", "Backup run-hour cap", "advanced", None, "h/yr",
-          "Air permits often cap non-emergency diesel hours (about 100 h/yr). Empty = no cap.", 0, 8760),
+
     Input("headroom_mw", "Headroom for the default limit", "advanced", 350, "MW", "Used only when no zone limit is given.", -5000, 20000),
     Input("growth_pct", "Zone load growth", "advanced", 0.0, "%/yr", "Load growth in the zone while the upgrade is built.", -5, 15),
     Input("fcst_mape_pct", "Forecast error when calling homes", "advanced", 0.0, "%",
