@@ -146,7 +146,7 @@ with canvas:
     VERDICT_BOX[v["call"]](f"**{v['call'].upper()}**: {v['reason']}")
     st.caption(f"Cost doesn't decide this: about {money(cost['flex_per_yr'])} a year to cover the cuts, against "
                f"{money(cost['wait_per_yr'])} a year of margin lost by waiting.")
-    t = st.columns(4)
+    t = st.columns(2) + st.columns(2)                          # 2 x 2 tiles stay readable at laptop widths
     t[0].metric("Grid energy kept", f"{a['energy_kept_pct']['typical']}%")
     t[0].caption(f"worst year {a['energy_kept_pct']['worst']}%")
     over = bh["permit_line"] is not None and bh["worst"] > bh["permit_line"]
