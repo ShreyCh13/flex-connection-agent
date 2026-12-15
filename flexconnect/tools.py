@@ -142,7 +142,8 @@ def cut_days(site_id, weather_year=2025, top=10, what_if=None):
         return {"error": f"weather_year must be one of {list(data.YEARS)}"}
     _, p, _ = _params(site_id, what_if)
     cut = np.minimum(np.clip(engine.zone_year(p, weather_year) + p["dc_mw"] - p["limit_mw"], 0, None), p["dc_mw"])
-    days = pd.date_range(f"{weather_year}-01-01", periods=365)
+    days = pd.date_range(f"{weather_year}-01-01", f"{weather_year}-12-31")
+    days = days[days.strftime("%m-%d") != "02-29"]            # the load arrays drop Feb 29; keep dates aligned
     rows = [{"date": days[d].strftime("%Y-%m-%d"), "hours": int((cut[d] > 0).sum()), "mwh": round(float(cut[d].sum()))}
             for d in np.argsort(-cut.sum(1)) if cut[d].sum() > 0]
     return {"weather_year": weather_year, "days": rows[: int(top)], "total_days": len(rows)}

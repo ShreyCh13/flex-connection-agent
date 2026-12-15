@@ -45,6 +45,8 @@ TOOL_CASES = [
     ("sensitivity ranks inputs and names the top one", lambda: (lambda s: s["most_important"] == s["ranked"][0]["label"])(tools.sensitivity(PEP))),
     ("real data issues are flagged (Pepco nulls)", lambda: tools.data_check("PJM-PEP")["data_issue"] is not None),
     ("day detail: Jun 24 2025 in Pepco has 8 cut hours", lambda: tools.day_detail(PEP, "2025-06-24")["cut_hours"] == 8),
+    ("leap year: the worst 2024 day agrees with day_detail", lambda: (lambda d: tools.day_detail(PEP, d["date"])["cut_hours"] == d["hours"])(
+        tools.cut_days(PEP, 2024, top=1)["days"][0])),
     ("every chart type renders for every example site", lambda: all(
         charts.render({"type": t, "site_id": s, "date": "2025-07-15"})[1] is not None for t in charts.CHART_TYPES for s in (PEP, DOM, DFW))),
 ]
