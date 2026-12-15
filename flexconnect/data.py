@@ -14,6 +14,15 @@ import duckdb
 import numpy as np
 import pandas as pd
 
+
+def _query(sql):
+    """Each read gets its own DuckDB connection: the shared default one refuses concurrent use (many app visitors)."""
+    con = duckdb.connect()
+    try:
+        return con.sql(sql).df()
+    finally:
+        con.close()
+
 ROOT = Path(__file__).resolve().parent.parent
 ZONE_FILE = ROOT / "data" / "zones_load_2022_2025.parquet"
 SAMPLE_FLEX_FILE = ROOT / "data" / "sample_home_flex.csv"
@@ -41,8 +50,8 @@ ZONE_NAMES = {
 @lru_cache(maxsize=1)
 def zone_catalog():
     """Every zone with its name and base-year peak. Small table, cached."""
-    df = duckdb.sql(f"""select zone, max(mw) filter (where year(utc - interval 5 hour - interval 1 hour) = {BASE_YEAR}) peak_mw,
-                               count(*) as n_hours from '{ZONE_FILE}' group by zone order by zone""").df()
+    df = _query(f"""select zone, max(mw) filter (where year(utc - interval 5 hour - interval 1 hour) = {BASE_YEAR}) peak_mw,
+                               count(*) as n_hours from '{ZONE_FILE}' group by zone order by zone""")
     df["name"] = df.zone.map(ZONE_NAMES).fillna(df.zone)
     return df
 
@@ -62,7 +71,7 @@ def zone_exists(zone):
 
 @lru_cache(maxsize=16)
 def _zone_hours(zone):
-    df = duckdb.sql(f"select utc, mw from '{ZONE_FILE}' where zone = '{zone.replace(chr(39), '')}' order by utc").df()
+    df = _query(f"select utc, mw from '{ZONE_FILE}' where zone = '{zone.replace(chr(39), '')}' order by utc")
     df["est"] = df.utc - pd.Timedelta(hours=5)
     return df
 

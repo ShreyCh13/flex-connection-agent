@@ -113,7 +113,7 @@ def run_all():
                 rows.append(("tool", name, _safe(fn)))
             for name, fn in loop_cases():
                 rows.append(("loop", name, _safe(fn)))
-        if os.environ.get("ANTHROPIC_API_KEY"):
+        if os.environ.get("ANTHROPIC_API_KEY") and os.environ.get("EVALS") != "offline":   # EVALS=offline skips live calls
             for q, sid, check in AGENT_CASES:
                 r = agent.run(q, site_id=sid)
                 ok = _safe(lambda: check(r))

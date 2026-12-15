@@ -100,6 +100,12 @@ cp .env.example .env                                     # add ANTHROPIC_API_KEY
 .venv/bin/python -m flexconnect.agent "Which of our assumptions matters most?"
 ```
 
+### Public demo
+
+Hosted on Streamlit Community Cloud from this repo. Host secrets: `ANTHROPIC_API_KEY` and `PUBLIC_MODE = "1"`.
+In public mode each visitor gets a private copy of the example sites (nobody's edits reach anyone else), and
+questions to the agent are capped per visitor (`MAX_QUESTIONS_PER_VISITOR`, default 15).
+
 ## Repository layout
 
 ```

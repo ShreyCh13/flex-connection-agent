@@ -8,6 +8,8 @@ Main:  the recommendation and five numbers, then the analyst chat (answers come 
 """
 import os
 import re
+import shutil
+import tempfile
 
 import pandas as pd
 import streamlit as st
@@ -15,6 +17,16 @@ import streamlit as st
 from flexconnect import agent, charts, data, inputs, sites, tools
 
 st.set_page_config(page_title="Flexible connection analyst", layout="wide")
+
+# Public mode (PUBLIC_MODE=1, set as a secret on the host): every visitor gets a private copy of the example
+# sites, so nobody's edits reach anyone else, and questions to the agent are capped per visitor.
+PUBLIC = os.environ.get("PUBLIC_MODE") == "1"
+MAX_QUESTIONS = int(os.environ.get("MAX_QUESTIONS_PER_VISITOR", "15"))
+if PUBLIC:
+    if "sandbox" not in st.session_state:
+        st.session_state["sandbox"] = tempfile.mkdtemp(prefix="flex-sites-")
+        shutil.copytree(sites.SITES_DIR, st.session_state["sandbox"], dirs_exist_ok=True)
+    sites.use_dir(st.session_state["sandbox"])
 SOURCE_TAG = {"you": "set by you", "default": "default", "zone data": "default from zone data", "what-if": "what-if"}
 INTS = {"wait_years", "home_hours_per_day"}
 
@@ -148,6 +160,12 @@ with tabs[0]:
     has_key = bool(os.environ.get("ANTHROPIC_API_KEY"))
     if not has_key:
         st.info("Set ANTHROPIC_API_KEY (shell or .env) to talk to the analyst. The rest of the page works without it.")
+    asked = st.session_state.setdefault("asked", 0)
+    if PUBLIC:
+        st.caption(f"Demo: your sites and changes stay in your browser session. {max(MAX_QUESTIONS - asked, 0)} of {MAX_QUESTIONS} questions left.")
+        if asked >= MAX_QUESTIONS:
+            has_key = False
+            st.info("You've used this session's questions. Reload the page to start a new session.")
     chats = st.session_state.setdefault("chats", {})
     log = chats.setdefault(sid, [])
     for turn in log:
@@ -177,6 +195,7 @@ with tabs[0]:
                 picked = q
     q = st.chat_input("Ask about this site, or describe a new one") or picked
     if q and has_key:
+        st.session_state["asked"] = asked + 1
         with st.spinner("Working through it..."):
             history = [{"role": t["role"], "content": t["content"]} for t in log[-6:]]
             r = agent.run(q, site_id=sid, history=history)

@@ -5,6 +5,7 @@ A profile holds the site's zone and every input the developer has confirmed, wit
 came from ("utility offer letter, March"). Inputs not set here use the defaults in inputs.py.
 Stored as JSON files in sites/ so a person can read them; in production this is a table keyed by customer.
 """
+import contextvars
 import json
 import re
 from datetime import date
@@ -14,18 +15,29 @@ from . import data, inputs
 
 SITES_DIR = Path(__file__).resolve().parent.parent / "sites"
 ID_OK = re.compile(r"^[a-z0-9][a-z0-9-]{2,40}$")
+_session_dir = contextvars.ContextVar("sites_dir", default=None)
+
+
+def sites_dir():
+    """Where profiles live for this caller: a visitor's own sandbox in the public app, else sites/."""
+    return _session_dir.get() or SITES_DIR
+
+
+def use_dir(path):
+    """Point this session (thread) at its own copy of the profiles, so public visitors never share edits."""
+    _session_dir.set(Path(path))
 
 
 def _path(site_id):
     if not ID_OK.match(str(site_id)):
         raise ValueError("site_id must be 3-41 lowercase letters, digits or dashes")
-    return SITES_DIR / f"{site_id}.json"
+    return sites_dir() / f"{site_id}.json"
 
 
 def list_sites():
-    SITES_DIR.mkdir(exist_ok=True)
+    sites_dir().mkdir(exist_ok=True)
     out = []
-    for f in sorted(SITES_DIR.glob("*.json")):
+    for f in sorted(sites_dir().glob("*.json")):
         s = json.loads(f.read_text())
         out.append({k: s[k] for k in ("site_id", "name", "developer", "zone")} | {"dc_mw": s["inputs"].get("dc_mw", {}).get("value", 200)})
     return out
@@ -39,7 +51,7 @@ def load(site_id):
 
 
 def _save(site):
-    SITES_DIR.mkdir(exist_ok=True)
+    sites_dir().mkdir(exist_ok=True)
     _path(site["site_id"]).write_text(json.dumps(site, indent=2))
     return site
 
@@ -75,7 +87,7 @@ def set_input(site_id, name, value, note=""):
 def attach_home_flex(site_id, csv_bytes):
     """Store a developer's own home-flex profile (columns: month, hour, hvac_mw, ev_mw, wh_mw)."""
     site = load(site_id)
-    path = SITES_DIR / f"{site_id}.home_flex.csv"
+    path = sites_dir() / f"{site_id}.home_flex.csv"
     path.write_bytes(csv_bytes)
     data.home_flex(1.0, str(path))                # raises if columns are missing
     site["home_flex_file"] = path.name            # stored by name, next to the profile
@@ -83,4 +95,4 @@ def attach_home_flex(site_id, csv_bytes):
 
 
 def home_flex_path(site):
-    return str(SITES_DIR / site["home_flex_file"]) if site.get("home_flex_file") else None
+    return str(sites_dir() / site["home_flex_file"]) if site.get("home_flex_file") else None
