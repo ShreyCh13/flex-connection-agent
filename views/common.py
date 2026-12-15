@@ -9,7 +9,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-from flexconnect import analyst, feedback, sites, table
+from flexconnect import analyst, brief, checks, feedback, sites, table
 
 ss = st.session_state
 PAGES = {}                                   # filled by app.py: name -> page, for links between pages
@@ -18,6 +18,10 @@ MAX_QUESTIONS = int(os.environ.get("MAX_QUESTIONS_PER_VISITOR", "15"))
 TAG = {"Real load": "green", "Simulated": "orange", "Your file": "green", "Calculated": "gray", "Case input": "blue"}
 TRUST = {"certified": ":green-badge[from the brief's own code]", "governed": ":blue-badge[named metric]",
          "exploratory": ":orange-badge[one-off lookup]", "verified": ":green-badge[verified lookup]"}
+RESEARCH = ("Research this site. Search for: the utility's terms for large loads or flexible connections in this zone, the grid "
+            "operator's load forecast for the zone, how many hours a year backup generators may run under local air permits, "
+            "and home flexibility programs in the zone. For each fact that maps to an input, propose it with its link. "
+            "Say plainly what you could not find.")
 STARTERS = ["Walk me through this brief in plain words.",
             "Why are some weather years so much worse than others?",
             "What if summers run hotter than anything in this data?",
@@ -83,10 +87,59 @@ def step_line(s):
             "value": "Priced it: costs and NPV",
             "describe": "Checked what the data holds",
             "web_search": f"Searched the web: {inp.get('query', '')}",
+            "researcher": f"Asked a researcher ({inp.get('who', '')}): {inp.get('asked', '')}",
             "check": "Checked the numbers and sent the answer back once to fix "
                      f"{', '.join(fmt(v) for v in inp.get('not_in_any_tool_result', []))}"}.get(tool, tool)
     trust = TRUST.get(s.get("label") or "", "")
     return line + (f" {trust}" if trust else "") + (f" · error: {s['error'][:200]}" if s.get("error") else "")
+
+
+# ---- which runtime answers, and commands that need no AI -----------------------------------------------------------------
+def sdk_available():
+    try:
+        import claude_agent_sdk  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def runtime():
+    """'sdk' = the Claude Agent SDK runs the analyst; 'loop' = the direct loop. Chosen in Ask, or by AGENT_RUNTIME."""
+    want = ss.get("runtime") or os.environ.get("AGENT_RUNTIME", "loop")
+    return "sdk" if want == "sdk" and sdk_available() else "loop"
+
+
+def ask(question, history, s, research=False):
+    """Send one question to the analyst on the chosen runtime."""
+    verified = feedback.verified_lookups(root())
+    if runtime() == "sdk":
+        from flexconnect import sdk_runtime
+        r = sdk_runtime.run(sdk_runtime.RESEARCH_PROMPT if research else question, history=history, current=sites.changes(s),
+                            verified=verified, research=research, session_id=s.get("session_id"), ledger=s.get("ledger"))
+        s["session_id"], s["ledger"] = r["session_id"], r["ledger"]            # the SDK keeps the conversation; tags keep counting
+        return r
+    return analyst.run(question, history=history, current=sites.changes(s), verified=verified)
+
+
+COMMANDS = {"/brief": "the one-minute answer from the brief", "/checks": "every check and its result",
+            "/research": "research this site on the web", "/help": "this list"}
+
+
+def command(text):
+    """Chat commands answered by code, with no AI: returns the reply, or None if this is not one of them."""
+    s, word = site(), text.strip().split()[0].lower()
+    if word == "/help":
+        return "Commands answered by code, with no AI:\n" + "\n".join(f"- `{k}`: {v}" for k, v in COMMANDS.items())
+    if word == "/brief":
+        b = brief.build(sites.changes(s))
+        return ("**The brief's answer in one minute**\n" + "\n".join(f"- **{label}:** {line} ({tag.lower()})" for label, line, tag in b["one_minute"])
+                + f"\n\nWaiting gives up {b['money']['waiting_per_year']} of margin a year. The full brief is on the Brief page.")
+    if word == "/checks":
+        mark = {"pass": "✓", "review": "review", "fail": "FAIL"}
+        return "**Checks on this build**\n" + "\n".join(f"- [{mark[c['status']]}] **{c['name']}:** {c['detail']}" for c in checks.run(sites.changes(s) or None))
+    if word == "/research":
+        return None                                                    # this one goes to the analyst
+    return f"`{word}` is not a command. Type `/help` for the list."
 
 
 # ---- the analyst, docked beside every page ----------------------------------------------------------------------------
@@ -149,7 +202,7 @@ def chat(key, height=560):
     """The conversation for the current site. Same conversation on every page."""
     s = site()
     has_key = bool(os.environ.get("ANTHROPIC_API_KEY")) and not ss.get("key_problem")
-    st.markdown("**Analyst**")
+    st.markdown("**Analyst**" + (" · Claude Agent SDK" if runtime() == "sdk" else ""))
     proposal_card()
     box = st.container(height=height - (230 if s["proposals"] else 0))       # leave room for the proposal card
     with box:
@@ -189,6 +242,11 @@ def chat(key, height=560):
         st.caption(f"This public demo allows {MAX_QUESTIONS} questions per visitor.")
     typed = st.chat_input("Ask, or tell it a number is different", key=f"chat_{key}", disabled=not has_key or capped)
     question = typed or ss.pop("queued", None)
+    reply = command(question) if question and question.strip().startswith("/") else None
+    if reply is not None:                                              # answered by code: no AI, no question counted
+        s["chat"] += [{"role": "user", "content": question}, {"role": "assistant", "content": reply}]
+        save()
+        st.rerun()
     if question and has_key and not capped:
         history = [{"role": m["role"], "content": m["content"]} for m in s["chat"]][-8:]
         s["chat"].append({"role": "user", "content": question})
@@ -197,7 +255,8 @@ def chat(key, height=560):
                 st.markdown(question)
             with st.chat_message("assistant"), st.spinner("Working it out from the data…"):
                 try:
-                    r = analyst.run(question, history=history, current=sites.changes(s), verified=feedback.verified_lookups(root()))
+                    research = question.strip().lower().startswith("/research")
+                    r = ask(RESEARCH if research and runtime() != "sdk" else question, history, s, research=research)
                 except Exception as e:
                     r = {"answer": f"Something went wrong: {type(e).__name__}: {e}", "steps": [], "ui": [], "seconds": 0}
         ss.asked = ss.get("asked", 0) + 1

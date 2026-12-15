@@ -5,16 +5,12 @@ import io
 
 import streamlit as st
 
-from flexconnect import data, homes, sites, table
+from flexconnect import connectors, data, homes, sites, table
 from views import common
 
 ss = st.session_state
 MIN = {"dc_mw": 1.0, "wait_years": 1.0, "life_years": 1.0, "temp_shift_f": -30.0, "growth_pct": -5.0}
-COLOUR = {"case": "blue", "data": "green", "chosen": "gray", "you": "violet", "analyst": "violet"}
-RESEARCH = ("Research this site. Search for: the utility's terms for large loads or flexible connections in this zone, the grid "
-            "operator's load forecast for the zone, how many hours a year backup generators may run under local air permits, "
-            "and home flexibility programs in the zone. For each fact that maps to an input, propose it with its link. "
-            "Say plainly what you could not find.")
+COLOUR = {"case": "blue", "data": "green", "chosen": "gray", "you": "violet", "analyst": "violet", "connector": "green"}
 
 
 def _edit(name, key):
@@ -82,15 +78,39 @@ def render():
                     st.rerun()
             except ValueError as e:
                 st.error(f"This file can't be used yet: {e}")
+        st.markdown("**Or connect a home program.** A program's own server can share its data over MCP, with no file to pass around. "
+                    "The one connected here is a stand-in that serves the simulated program.")
+        if st.button("Look for connected programs"):
+            try:
+                ss.programs = connectors.home_programs()
+            except Exception as e:
+                st.error(f"Could not reach the home-program connector: {e}")
+        for prog in ss.get("programs", []):
+            c1, c2 = st.columns([4, 1])
+            c1.markdown(f"**{prog['name']}** · {prog['zone']} · best hour {prog['best_hour_mw']:g} MW")
+            c1.caption(prog["basis"])
+            if c2.button("Use", key=f"prog_{prog['id']}", width="stretch"):
+                try:
+                    text, meta = connectors.home_profile_csv(prog["id"])
+                    _, summary = homes.read_profile(io.StringIO(text))               # checked exactly like an upload
+                    path = sites.store_upload(common.root(), s, text.encode())
+                    sites.set_input(s, "home_profile", path, "connector", f"{meta['name']} over MCP: best hour {summary['best_hour_mw']:g} MW")
+                    common.save()
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"That program's data can't be used yet: {e}")
         template = data.ROOT / "data" / "home_program_template.csv"
         if template.exists():
             st.download_button("Download a template (the simulated program, averaged by month and hour)", template.read_bytes(),
                                file_name="home_program_template.csv", mime="text/csv")
 
         st.markdown("##### Research")
-        st.caption("The analyst searches the web for this site's terms and proposes what it finds, each with its link, for you to accept.")
+        team = common.runtime() == "sdk"
+        st.caption(("Four researchers search the web at the same time (offer terms, load forecast, backup permits, home programs). "
+                    if team else "The analyst searches the web for this site's terms. ")
+                   + "What they find is proposed with its link, for you to accept.")
         if st.button("Research this site", disabled=not common.os.environ.get("ANTHROPIC_API_KEY")):
-            ss.queued = RESEARCH
+            ss.queued = "/research"
             st.rerun()
 
         if s["inputs"] and st.button("Reset every input to the case's values"):

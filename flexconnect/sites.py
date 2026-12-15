@@ -6,6 +6,7 @@ Where an input can come from:
   case      given by the case study           data      read from real data
   chosen    a choice made in this project     you       typed or uploaded by the developer
   analyst   proposed by the analyst in the chat and accepted by the developer (the note says why, or gives the link)
+  connector fetched from a connected source over MCP (for example a home program's server)
 """
 import hashlib
 import json
@@ -17,7 +18,8 @@ from . import data, table
 
 DEFAULT_ROOT = data.ROOT / "sites"
 SOURCE_WORDS = {"case": "given by the case", "data": "from real data", "chosen": "chosen for this project",
-                "you": "from you", "analyst": "proposed by the analyst, accepted by you"}
+                "you": "from you", "analyst": "proposed by the analyst, accepted by you",
+                "connector": "from a connected source (MCP)"}
 
 
 def _now():

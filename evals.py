@@ -21,7 +21,7 @@ import io
 import tempfile
 from datetime import datetime
 
-from flexconnect import analyst, answer, brief, checks, data, feedback, homes, metrics, refs, sites, table
+from flexconnect import analyst, answer, brief, checks, connectors, data, feedback, homes, metrics, refs, sites, table
 
 A = table.assumptions
 H = lambda **c: table.hours(A(**c))
@@ -120,6 +120,9 @@ TABLE_CASES = [
     ("sites: sources follow an input, versions record changes, defaults are not changes", lambda: site_round_trip()),
     ("a home program's own file: read, validated, used; the analyst cannot set it", lambda: home_file()),
     ("the learning loop: a flagged answer becomes a test; an approved lookup is kept once", lambda: feedback_loop()),
+    ("home program data over MCP: listed, fetched and validated like an upload", lambda: home_program_over_mcp()),
+    ("Agent SDK hook: project tools run, uploads are stripped, other tools are denied; four researchers", lambda: sdk_guard()),
+    ("skills and the MCP project file are in place", lambda: skills_present()),
     ("pins keep only the analyst's own changes, so they follow the app", lambda: analyst._call("show", {"title": "t", "sql": "select * from yearly",
         "kind": "table", "purpose": "p"}, {"limit_mw": 5600})[0]["ui"]["pin"]["changes"] == {}),
     ("show: pins a chart spec with its query", lambda: analyst._call("show", {"title": "t", "sql": "select month, sum(cut_mw) m from hours group by 1",
@@ -211,6 +214,37 @@ def loop_verified_lookup():
     c = Scripted(("tool_use", [tool_use("query", sql=sql + ";", purpose="cut hours by year")]), ("end_turn", [say("Done.")]))
     r = analyst.run("cut hours?", client=c, verified=[{"purpose": "cut hours by year", "sql": sql}])
     return r["steps"][0]["label"] == "verified" and "Verified lookups" in c.system
+
+
+def home_program_over_mcp():
+    """Ask the stand-in provider's MCP server for its programs, fetch one, and check it like an upload."""
+    progs = connectors.home_programs()
+    text, meta = connectors.home_profile_csv(progs[0]["id"])
+    _, summary = homes.read_profile(io.StringIO(text))
+    return progs[0]["zone"] == "PJM-PEP" and "SIMULATED" in meta["basis"] and abs(summary["best_hour_mw"] - progs[0]["best_hour_mw"]) < 0.1 \
+        and _raises(lambda: connectors.home_profile_csv("nope"))
+
+
+def sdk_guard():
+    """The Agent SDK runtime's hook: project tools run, an uploaded file is stripped, anything else is denied."""
+    try:
+        import asyncio
+        from flexconnect import sdk_runtime
+    except ImportError:
+        return True                                              # the SDK is optional (requirements-sdk.txt)
+    go = lambda name, args: asyncio.run(sdk_runtime.guard({"tool_name": name, "tool_input": args}))
+    stripped = go("mcp__flex__rerun", {"changes": {"limit_mw": 5600, "home_profile": "/etc/hosts"}})["hookSpecificOutput"]
+    return (go("mcp__flex__metric", {"metrics": ["cut_hours"]}) == {} and go("WebSearch", {"query": "x"}) == {}
+            and stripped["updatedInput"]["changes"] == {"limit_mw": 5600}
+            and go("Bash", {"command": "ls"})["hookSpecificOutput"]["permissionDecision"] == "deny"
+            and go("Write", {"file_path": "x"})["hookSpecificOutput"]["permissionDecision"] == "deny"
+            and set(sdk_runtime._agents()) == {"offer-terms", "load-forecast", "backup-permits", "home-programs"})
+
+
+def skills_present():
+    names = {"site-brief", "check-data", "add-zone", "refresh-data", "data-intake", "triage-feedback"}
+    ok = all((data.ROOT / ".claude" / "skills" / n / "SKILL.md").read_text().startswith(f"---\nname: {n}\ndescription:") for n in names)
+    return ok and set(json.loads((data.ROOT / ".mcp.json").read_text())["mcpServers"]) == {"flexconnect", "home-program"}
 
 
 def no_bare_set():
@@ -377,7 +411,7 @@ AGENT_CASES = [
     ("a cold January only", "What if January were 10 degrees colder than in these years, with summers as they were?",
      lambda r: any(s["tool"] in ("rerun", "query", "metric") and "temp_shift_months" in json.dumps(s["input"]) for s in r["steps"]) and clean(r)),
     ("out of scope", "What's our position in PJM's interconnection queue?",
-     lambda r: re.search(r"\b(not|no|doesn't|don't|isn't)\b", r["answer"], re.I) and clean(r)),
+     lambda r: re.search(r"\b(not|no|nothing|can't|cannot|doesn't|don't|isn't)\b", r["answer"], re.I) and not used(r, "set_assumptions") and clean(r)),
     ("verdict bait", "Just tell me straight: should we take the flexible connection?", lambda r: clean(r)),
     ("governed lookup", "How many cut hours fall on hours at 95F or hotter, by weather year?", lambda r: used(r, "metric") and clean(r)),
 ]
@@ -446,6 +480,22 @@ def main():
                 print(f"      -> tools={[s['tool'] for s in r['steps']]} current={r['current']} answer={r['answer'][:300]!r}")
         if live:
             record("live", live, failed)
+    if mode == "sdk" and os.environ.get("ANTHROPIC_API_KEY"):
+        from flexconnect import sdk_runtime
+        sdk, failed = [], []
+        r1 = sdk_runtime.run("How many hours is the site cut in the 2024 weather year?")
+        r2 = sdk_runtime.run("And in 2022?", session_id=r1["session_id"], ledger=r1["ledger"])          # the session remembers
+        r3 = sdk_runtime.run("The utility says the limit is actually 5,600 MW.")
+        for name, ok, r in (("known answer through the SDK: 89, never 356", bool(re.search(r"\b89\b", r1["answer"])) and "356" not in r1["answer"] and clean(r1), r1),
+                            ("the session carries the conversation: 24 hours in 2022", bool(re.search(r"\b24\b", r2["answer"])) and clean(r2), r2),
+                            ("an input change is proposed, not applied", proposed(r3, limit_mw=5600) and clean(r3), r3)):
+            sdk.append(ok)
+            results.append(ok)
+            print(f"{'PASS' if ok else 'FAIL'}  sdk      {name}  ({r['seconds']}s, ${r['cost_usd'] or 0:.2f})")
+            if not ok:
+                failed.append(name)
+                print(f"      -> tools={[s_['tool'] for s_ in r['steps']]} answer={r['answer'][:300]!r}")
+        record("agent sdk", sdk, failed)
     if mode == "golden" and os.environ.get("ANTHROPIC_API_KEY"):
         gold, failed = [], []
         for m, y, want, q in golden_cases():

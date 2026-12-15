@@ -1,0 +1,1 @@
+claude-agent-sdk>=0.2.190   # only for AGENT_RUNTIME=sdk (flexconnect/sdk_runtime.py); the public app uses the direct loop

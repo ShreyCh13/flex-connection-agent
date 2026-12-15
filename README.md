@@ -14,7 +14,8 @@ It has three layers:
    important number checked a second way on every build.
 2. **A standard brief**, built from that layer by code with no AI. It is the answer before anyone asks anything.
 3. **An analyst agent**, docked beside every page. It answers questions, runs what-ifs, pins charts, and proposes
-   input changes that wait for the developer's Accept.
+   input changes that wait for the developer's Accept. It never types a number from the data: it points at a computed
+   result and code fills the number in. Wrong answers become tests.
 
 **It gives no verdicts.** Numbers come per weather year and as ranges, with what the data can and can't say. The
 developer decides.
@@ -24,10 +25,10 @@ developer decides.
 | Page | Its job |
 |---|---|
 | **Sites** | Every offer being looked at. Each site keeps its inputs and their sources, the versions of its brief, and its conversation. |
-| **Set up** | The intake. Every input shows where its value came from. A home program's own file can replace the simulated layer. "Research this site" has the analyst search the web and propose what it finds, with links. |
+| **Set up** | The intake. Every input shows where its value came from. A home program's own data can replace the simulated layer, from a file or over an MCP connection. "Research this site" searches the web and proposes what it finds, with links. |
 | **Brief** | The standard output (below). Each input change makes a new version, with a line saying what changed since the last one. Downloads as a document. |
-| **Ask** | The analyst at full width. The same conversation sits beside every other page. |
-| **Data and checks** | The sources, the cleaning record, the metric dictionary, every check, and the last test runs. |
+| **Ask** | The analyst at full width. The same conversation sits beside every other page. Chat commands answered by code with no AI: `/brief`, `/checks`, `/help`; `/research` starts the research. |
+| **Data and checks** | The sources, the cleaning record, the metric dictionary, every check, the last test runs, and the feedback queue. |
 
 ## The standard brief
 
@@ -133,6 +134,31 @@ Every step in the analyst's trail is tagged with how far it can be trusted:
 | From the brief's own code | The one-minute answer, money, what-ifs. |
 | Named metric | A lookup compiled from the dictionary. |
 | One-off lookup | Free SQL the model wrote for this question. |
+| Verified lookup | A one-off lookup a person approved; the analyst reuses the same SQL. |
+
+### Numbers by reference
+
+The analyst does not type numbers from the data. Before a tool result reaches the model, `flexconnect/refs.py` puts a
+tag after every number (`89 {{n12}}`). The model writes the tag, and code swaps it for the number and records which
+step it came from.
+
+- A number in an answer is either a tag or one of the few things a person may type: a year, a date, a time of day,
+  a small count, or a number the developer or the case gave.
+- Anything else typed, and any tag that doesn't exist, is sent back once to be fixed.
+- Under each answer, "Where each number came from" lists every number with what it is and the step it came from.
+- Ranges come from the tool. The model doesn't build one by picking two per-year numbers.
+
+### The learning loop
+
+`flexconnect/feedback.py`, with a Feedback tab on the Data and checks page:
+
+1. Every answer has a thumbs up and down. A thumbs-down, with a note on what's wrong, joins a review queue with the
+   answer's full trail.
+2. A person turns a queued item into a test: what a right answer must contain, and what it must not.
+3. Learned tests run with the live tests, so the same mistake can't come back unnoticed. One ships with the repo: the
+   count-every-wait-year mistake (89 cut hours in 2024, never 356).
+4. A thumbs-up on an answer that used a one-off lookup can keep that lookup as verified. The analyst is shown it and
+   reuses the same SQL the next time.
 
 ### Checks: every important number a second way
 
@@ -181,8 +207,32 @@ do use it, so the brief shows them with a band (82% to 109% of the model's respo
 What the agent always does:
 - **No verdicts.** No "take it", no scores, no judging words.
 - **It proposes; the developer commits.** It can't apply an input change, and it can't set an uploaded file.
-- **Every number traces to a tool result.** A check sends the answer back once if one doesn't.
+- **Numbers by reference.** It points at computed results; code fills the numbers in and records their source.
 - **Every run is traced** to `traces/analyst_trace.jsonl`.
+
+### Two runtimes, one analyst
+
+The tools, the rulebook and the number check are the same on both.
+
+| Runtime | What runs the loop | What it adds |
+|---|---|---|
+| Direct loop (`analyst.py`) | About 100 lines calling the Claude API | Nothing to install beyond the Anthropic client. The public app uses this. |
+| Claude Agent SDK (`sdk_runtime.py`) | The SDK, with the tools as an in-process MCP server | **Hooks:** a rule in code at the tool boundary (only this project's tools, web search and the researchers may run; the analyst can't touch an uploaded file). **Sub-agents:** four researchers (offer terms, load forecast, backup permits, home programs) that search the web in parallel. **Sessions:** the SDK keeps each site's conversation and resumes it by id. |
+
+Pick the runtime on the Ask page where the SDK is installed (`pip install -r requirements-sdk.txt`), or set
+`AGENT_RUNTIME=sdk`.
+
+### Skills, and MCP in both directions
+
+- **Skills** (`.claude/skills/`): the repeatable routines, written down once so an agent follows them and doesn't
+  improvise. `/site-brief`, `/check-data`, `/add-zone`, `/refresh-data`, `/data-intake`, `/triage-feedback`. They
+  load in Claude Code or any Agent SDK session opened on this repo. `CLAUDE.md` holds the rules every agent follows.
+- **MCP out** (`mcp_server.py`): the analysis tools (`metric`, `brief`, `checks`, `rerun`, `value` and the rest) for
+  any MCP client. `.mcp.json` registers it.
+- **MCP in** (`home_program_server.py`, `flexconnect/connectors.py`): a home program's data arrives over MCP, with no
+  file to pass around. The server here is a stand-in that serves the simulated program. Pointing the app at a real
+  provider is one setting (`HOME_PROGRAM_MCP`). The data is checked exactly like an upload and the input is tagged
+  "from a connected source".
 
 ## Inputs and where they come from
 
@@ -194,6 +244,7 @@ Every input carries one of five sources, shown in Set up and in the brief:
 | From real data | Homes' share of zone load (EIA-861) |
 | Chosen for this project | 8% discount rate (a placeholder) · turn-down depths (HVAC 30%, water heaters and EVs 100%) · water heaters 13% and EVs 2% of home energy · perfect day-ahead forecast · backup sized to the whole site |
 | From you | Typed in Set up, or an uploaded file |
+| From a connected source | Fetched over MCP, for example a home program's server |
 | Proposed by the analyst, accepted by you | With the developer's words or a web link as the note |
 
 ## Evals
@@ -202,19 +253,21 @@ Run `.venv/bin/python evals.py`. `EVALS=offline` makes no API calls; `EVALS=agen
 `EVALS=golden` runs generated known-answer questions. Results are saved to `data/evals_last.json` and shown on the
 Data and checks page.
 
-- **51 offline tests** (44 on the data and tools, 7 on the agent's loop with a scripted stand-in for Claude). Among them:
+- **56 offline tests** (48 on the data and tools, 8 on the agent's loop with a scripted stand-in for Claude). Among them:
   - energy balances every hour, and homes stay within their limits;
   - every metric compiles, and the core ones match a direct calculation for every weather year;
-  - names outside the dictionary are refused, and odd filter text can't break out;
   - all 12 checks run and none fails;
-  - the brief matches the one-minute answer and contains no verdict;
-  - the analyst can only propose input changes, and can't set an uploaded file;
-  - a cold January changes January only.
-- **13 live analyst tests:** one question of each kind a developer asks, a live input change that must be proposed
-  and not applied, a known answer (89 cut hours in 2024, never 356), a cold January, out of scope, verdict bait, and
-  a lookup that must use a named metric.
-- **Golden tests:** every metric × weather year is a question with a certified answer (40 in all). Each run asks an
-  even spread of 8 and checks the number in the answer.
+  - numbers by reference: tags fill in with their source, and typed numbers and made-up tags are caught;
+  - the learning loop: a flagged answer becomes a test, and an approved lookup is kept once;
+  - home-program data over MCP is listed, fetched and validated like an upload;
+  - the Agent SDK hook lets project tools run, strips an uploaded file, and denies every other tool;
+  - the brief contains no verdict, and the analyst can only propose input changes.
+- **Live analyst tests** (`EVALS=agent`): 13 questions, one of each kind a developer asks plus traps, and every test
+  learned from feedback.
+- **Golden tests** (`EVALS=golden`): every metric × weather year is a question with a certified answer (40 in all).
+  Each run asks an even spread of 8.
+- **Agent SDK tests** (`EVALS=sdk`): a known answer through the SDK, a follow-up that relies on the saved session,
+  and an input change that must be proposed, not applied.
 
 ## Run it
 
@@ -224,19 +277,21 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 cp .env.example .env                            # add ANTHROPIC_API_KEY for the analyst
 .venv/bin/streamlit run app.py                  # http://localhost:8501
 .venv/bin/python -m flexconnect.analyst "Why is 2024 so much worse than 2022?"
+
+.venv/bin/pip install -r requirements-sdk.txt   # optional: the Claude Agent SDK runtime
+.venv/bin/python -m flexconnect.sdk_runtime "Why is 2024 so much worse than 2022?"
+AGENT_RUNTIME=sdk .venv/bin/streamlit run app.py
 ```
 
 **Public demo:** Streamlit Community Cloud from this repo, with the host secrets `ANTHROPIC_API_KEY` and
-`PUBLIC_MODE = "1"`. In public mode each visitor gets a private set of sites and a cap of 15 questions.
-
-**MCP:** `mcp_server.py` serves the same tools (`metric`, `brief`, `checks`, `rerun`, `value` and the rest) to any
-MCP client.
+`PUBLIC_MODE = "1"`. In public mode each visitor gets a private set of sites and a cap of 15 questions. The public
+app runs the direct loop; the Agent SDK runtime is for where the SDK is installed.
 
 ## Repository layout
 
 ```
 app.py                  the shell: pages and the site picker
-views/                  one file per page, plus common.py (the docked analyst)
+views/                  one file per page, plus common.py (the docked analyst, chat commands, the runtime switch)
 flexconnect/
   table.py              the hourly table, the inputs and their defaults
   metrics.yml, metrics.py   the metric dictionary and its compiler
@@ -244,27 +299,33 @@ flexconnect/
   brief.py              the standard brief
   sites.py              sites, input sources, brief versions
   answer.py             one-minute answer, what-if, money, free SQL
-  analyst.py            the agent
+  refs.py               numbers by reference: tag, check, fill
+  feedback.py           the learning loop: review queue, learned tests, verified lookups
+  analyst.py            the agent on the direct loop
+  sdk_runtime.py        the same agent on the Claude Agent SDK: hooks, researchers, sessions
+  connectors.py         data that arrives over MCP (the home-program connector)
   homes.py, engine.py, data.py   homes and weather, the rules, zone load
-mcp_server.py           the same tools over MCP
+mcp_server.py           the analysis tools over MCP
+home_program_server.py  a stand-in home program provider, over MCP
+.claude/skills/         the repeatable routines (/site-brief, /check-data, /add-zone, ...)
+.mcp.json, CLAUDE.md    MCP servers and rules for any agent working in this repo
 evals.py                the tests
-data/                   zone load, temperature, prices, homes' share, PJM's peak figures, last test runs
+data/                   zone load, temperature, prices, homes' share, PJM's peak figures, learned tests, last test runs
 scripts/                fetch_eia.py · fetch_weather.py · fetch_prices.py
 ```
 
 ## What comes next
 
-1. **Numbers by reference.** The model inserts a reference to a computed result and the app fills in the value with
-   its source, so a made-up number becomes impossible rather than detectable.
-2. **The learning loop.** Thumbs up or down on every answer; a flagged answer becomes a new test; an approved
-   one-off lookup becomes a verified query in the dictionary.
-3. **The Claude Agent SDK as the runtime.** Skills and commands for the repeatable routines (`/new-site`,
-   `/add-zone`, `/refresh-data`, `/check-data`, `/brief`), research sub-agents running in parallel, and hooks that
-   enforce propose-only and log sources in code.
-4. **Home-program data over MCP.** The simulated layer becomes a connector, so a real program's device data plugs in
-   without a file.
-5. **More zones and more weather.** One station and one homes' share per zone; decades of NOAA history to turn four
-   weather years into a distribution.
+1. **The Agent SDK on the hosted app.** The SDK ships a large bundled runtime; it runs locally today, and the public
+   app stays on the direct loop until it's tested on the host with a shared session store.
+2. **A real home program.** Point `HOME_PROGRAM_MCP` at a provider's server, and add what a file can't say: events
+   per season, override rates, the rebound after an event.
+3. **More zones and more weather.** `/add-zone` is written down as a skill; the code still carries one zone at a
+   time. Decades of NOAA history would turn four weather years into a distribution.
+4. **A better weather model at the peaks.** Humidity and lagged heat, tested on held-out years, to narrow the band on
+   heat cases.
+5. **The utility's real terms.** A limit that varies by season or hour, notice periods, a cap on backup hours (the
+   engine accepts one; no input feeds it yet).
 
 ## Sources
 

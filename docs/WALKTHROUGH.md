@@ -27,7 +27,7 @@ it cost compared with waiting four years?*
    a name and a definition, and the important ones are checked a second way every time.
 2. **A standard brief.** A one-page answer built by code, with no AI involved, in the same shape for any site.
 3. **An analyst agent** you can talk to on every page. It answers questions, tries what-ifs, and proposes changes
-   that wait for your approval.
+   that wait for your approval. It never types a number from the data, and its mistakes become tests.
 
 It never gives a verdict like "take it". It shows the numbers for several weather years, says what the data can and
 can't tell you, and leaves the decision to the developer.
@@ -45,10 +45,10 @@ The pages follow their work, left to right:
 | Page | What they do there |
 |---|---|
 | **Sites** | See every offer they're looking at, or start a new one. |
-| **Set up** | Fill in what they know. Every input shows where its value came from. Upload a home program's own data. Ask the analyst to research the site. |
+| **Set up** | Fill in what they know. Every input shows where its value came from. Bring in a home program's own data, from a file or a live connection. Ask for the site to be researched. |
 | **Brief** | Read the standard answer. It's there before they ask anything. |
 | **Ask** | Talk to the analyst at full width. The same conversation also sits beside every other page. |
-| **Data and checks** | See the sources, what was cleaned, how every number is defined, and how it was checked. |
+| **Data and checks** | See the sources, what was cleaned, how every number is defined, how it was checked, and the answers people flagged as wrong. |
 
 ---
 
@@ -186,37 +186,89 @@ Under every answer, "How it got there" lists each step as a plain sentence with 
 
 - **from the brief's own code**: the most trusted;
 - **named metric**: a lookup from the dictionary;
+- **verified lookup**: a one-off question a person approved, reused word for word;
 - **one-off lookup**: a question the AI wrote itself.
+
+### Numbers by reference
+
+The analyst doesn't type numbers from the data. Before it sees a result, code puts a tag after every number, like
+`89 {{n12}}`. The analyst writes the tag, and code swaps in the number and remembers which step it came from.
+
+- If it types a number that should have been a tag, or invents a tag, the answer goes back once to be fixed.
+- Under each answer, "Where each number came from" lists every number, what it is, and its step.
+- It may still type the few things a person would: a year, a date, a small count, a number you gave it.
+
+### The learning loop
+
+Every answer has a thumbs up and down.
+
+1. Thumbs-down, say what's wrong, and the answer joins a review queue with its full trail.
+2. On Data and checks, under Feedback, a person turns it into a test: what a right answer must contain, and what it
+   must not.
+3. That test runs with all the others from then on, so the mistake can't come back unnoticed.
+4. Thumbs-up on an answer that used a one-off lookup can keep that lookup as verified, so the same question gets the
+   same lookup next time.
+
+One lesson ships with the project: a lookup that counted every wait year and said 356 cut hours when the answer is 89.
+
+### Two ways to run the same analyst
+
+| | What it is | What it adds |
+|---|---|---|
+| **Direct loop** | About 100 lines of code that call Claude and run its tool requests. | Nothing extra to install. The public app uses this. |
+| **Claude Agent SDK** | Anthropic's toolkit for building agents runs the loop. | **Hooks:** a rule in code that only this project's tools, web search and the researchers may run. **Sub-agents:** four researchers that search the web at the same time. **Sessions:** it keeps each site's conversation and picks it up later. |
+
+The tools, the rulebook and the number check are identical on both. Where the SDK is installed, the Ask page has a
+switch.
+
+### Routines, and live connections
+
+- **Skills** are routines written down once, so an agent follows them the same way each time: `/site-brief`,
+  `/check-data`, `/add-zone`, `/refresh-data`, `/data-intake`, `/triage-feedback`.
+- **Chat commands** are answered by code with no AI: `/brief`, `/checks`, `/help`. `/research` starts the research.
+- **MCP** is a standard plug between AI systems and tools. This project uses it both ways:
+  - **Out:** other AI systems can use the analysis tools.
+  - **In:** a home program's data can arrive over a live connection, with no file. The one here is a stand-in that
+    serves the invented program; a real provider's server would take its place.
 
 The agent ideas worth naming:
 
 | Idea | What it means here |
 |---|---|
 | Tool use | The AI chooses; code computes. |
+| Numbers by reference | The AI points at a result; code fills in the number and records its source. |
+| A learning loop | A flagged answer becomes a test; an approved lookup becomes a verified one. |
+| Hooks | Rules enforced in code at the point where a tool is called (Agent SDK). |
+| Sub-agents | Four researchers working in parallel, each returning facts with links (Agent SDK). |
+| Sessions | The conversation for each site is saved and resumed (Agent SDK). |
+| Skills | Routines written down once and followed the same way each time. |
 | A semantic layer | Numbers are looked up by name, with one definition each. |
 | The agent proposes, the human commits | It can suggest an input change but never apply one. Only Accept does. |
 | Provenance | Every input and every answer step shows where it came from. |
 | Guardrails | No verdicts; read-only data; a cap on rounds; unknown names refused; it can't touch uploaded files. |
-| Self-check | Every number in an answer must trace to a tool result. |
 | Research | It searches the web for a site's terms and proposes what it finds, with links. |
 | Memory | Each site keeps its inputs, their sources, its brief versions and its conversation. |
 | Evals | Tests with known answers (section 9). |
-| A standard plug (MCP) | Other AI systems can use the same tools through `mcp_server.py`. |
+| A standard plug (MCP) | Out: other AI systems use these tools. In: a home program's data arrives over a connection. |
 
 ---
 
 ## 9. How we know it works
 
-- **51 offline tests** that don't call the AI. Among them:
+- **56 offline tests** that don't call the AI. Among them:
   - energy adds up in every hour;
   - every named metric matches a direct calculation;
   - none of the 12 checks fails;
-  - the brief contains no verdict;
+  - a typed number or a made-up tag is caught;
+  - a flagged answer becomes a test;
+  - the Agent SDK's hook refuses any tool that isn't this project's;
   - the analyst can't apply a change or touch an uploaded file.
-- **13 live questions** to the real analyst: one of each kind a developer asks, plus traps. The traps include a
-  "just tell me yes or no" question and one whose right answer is 89, never 356.
+- **Live questions** to the real analyst: one of each kind a developer asks, plus traps, plus every test learned from
+  feedback.
 - **Golden questions.** Every metric for every weather year is a question with a certified answer, 40 in all. Each
-  run asks 8 of them and checks the number.
+  run asks 8 of them.
+- **Agent SDK questions.** A known answer, a follow-up that relies on the saved session, and a change that must be
+  proposed, not applied.
 
 The latest results show on the Data and checks page, under Tests.
 
@@ -251,9 +303,9 @@ be called 4 hours a day.
 | 1–2 | Scroll: when, how long, what changes it | "Cuts come on summer afternoons, last up to 10 hours, several days running. That's why homes at 4 hours a day cover about a quarter." |
 | 2–3 | Stop at "How far to trust it" | "Ten checks agree by a second method. Two are flagged, both about the weather model, so the heat case shows a spread." |
 | 3–4 | In the chat: "The utility says the limit is actually 5,600 MW", then Accept | "It proposes; I commit. The brief becomes version 2 and says what changed." |
-| 4–5 | Open "How it got there" | "Each step is tagged: a named metric with one definition, or a one-off lookup. The AI didn't write that query; the dictionary did." |
+| 4–5 | Open "How it got there" and "Where each number came from" | "Each step is tagged, and every number in the answer points at the step it came from. The AI didn't type these numbers; code filled them in." |
 | 5–6 | Set up: show sources; mention the home program file | "Every input shows where it came from. A real home program's data replaces the invented layer with one upload." |
-| 6–7 | Data and checks | "Sources, what was cleaned, every metric's definition, every check. This found a real error: the homes' share ignored a second utility." |
+| 6–7 | Data and checks, then its Feedback tab | "Sources, every metric's definition, every check. This found a real error: the homes' share ignored a second utility. And a thumbs-down on any answer lands here and becomes a test." |
 
 ---
 
@@ -271,11 +323,15 @@ be called 4 hours a day.
   - Prices are daily, not hourly.
 - **"Would it scale to other sites?"** Sites in this zone work today. Another zone needs one weather station and its
   utilities' sales figures.
+- **"Can it still get a number wrong?"** Not by inventing one: every number is filled in by code from a result. It
+  can still point at the wrong result or describe a right number badly. That's what the learning loop is for.
+- **"Why two runtimes?"** The direct loop is small enough to read in one sitting and runs anywhere. The Agent SDK
+  adds hooks, parallel researchers and saved sessions without changing the analysis.
 - **"What's next?"**
-  - Answers that insert numbers by reference, so a made-up number is impossible.
-  - A feedback button that turns a wrong answer into a new test.
-  - The Claude Agent SDK as the runtime, with packaged routines and research agents working in parallel.
-  - Home-program data arriving through a live connection instead of a file.
+  - The Agent SDK on the hosted app.
+  - A real home program's connection in place of the stand-in.
+  - More zones, and decades of weather history.
+  - A weather model that holds at the hottest hours.
 
 ---
 
@@ -291,11 +347,16 @@ be called 4 hours a day.
 | `flexconnect/brief.py` | The standard brief |
 | `flexconnect/sites.py` | Sites, where each input came from, brief versions |
 | `flexconnect/answer.py` | The one-minute answer, what-ifs, money, free-form lookups |
-| `flexconnect/analyst.py` | The agent: rulebook, tool list, the loop, the number check |
+| `flexconnect/refs.py` | Numbers by reference: tag every number, check the answer, fill the numbers in |
+| `flexconnect/feedback.py` | The learning loop: the review queue, learned tests, verified lookups |
+| `flexconnect/analyst.py` | The agent on the direct loop: rulebook, tool list, the loop |
+| `flexconnect/sdk_runtime.py` | The same agent on the Claude Agent SDK: hooks, researchers, sessions |
+| `flexconnect/connectors.py`, `home_program_server.py` | A home program's data over a live connection, and a stand-in provider |
+| `.claude/skills/`, `CLAUDE.md`, `.mcp.json` | The written-down routines, the rules for any agent, the registered connections |
 | `flexconnect/homes.py`, `engine.py`, `data.py` | Homes and weather, the hourly rules, the area's power use |
 | `scripts/`, `data/` | One-off downloads of the real data, and the saved files |
 | `evals.py` | The tests |
-| `mcp_server.py` | Lets other AI systems use the same tools |
+| `mcp_server.py` | Lets other AI systems use the analysis tools |
 
 ---
 
@@ -312,4 +373,8 @@ be called 4 hours a day.
 - **Semantic layer:** the list of those definitions, which the AI must go through to get a number.
 - **Provenance:** where a number or an input came from.
 - **Eval:** an automatic test of whether the system gives the right kind of answer.
+- **Hook:** a rule that runs in code every time the agent tries to use a tool.
+- **Sub-agent:** a helper agent given one narrow job, such as researching permit rules.
+- **Session:** a saved conversation the agent can pick up later.
+- **Skill:** a routine written down once for an agent to follow.
 - **MCP:** a standard way to plug tools into any AI system.
