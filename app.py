@@ -7,15 +7,31 @@ Left     the analyst. It answers, and it drives the page: changes settings (undo
          sites, saves cases, and proposes facts it found (saved only when you approve). Chats are kept per site.
 Right    the canvas: the verdict, four numbers, the charts the analyst picked, was -> now, asks, what would flip it.
 """
+import importlib
 import os
 import re
 import shutil
+import sys
 import tempfile
+import time
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
-from flexconnect import agent, charts, data, inputs, sites, tools
+# Streamlit Cloud reruns app.py after a git pull but keeps the old copies of our own modules in memory, so new code in
+# app.py can call functions the old modules don't have. Reload any of them whose file changed since it was loaded
+# (dependencies first).
+for _name in ("data", "inputs", "engine", "sites", "tools", "charts", "agent"):
+    _mod = sys.modules.get(f"flexconnect.{_name}")
+    if _mod and getattr(_mod, "_loaded_at", 0) < Path(_mod.__file__).stat().st_mtime:
+        importlib.reload(_mod)
+        _mod._loaded_at = time.time()
+
+from flexconnect import agent, charts, data, inputs, sites, tools  # noqa: E402
+
+for _mod in (agent, charts, data, inputs, sites, tools):
+    _mod.__dict__.setdefault("_loaded_at", time.time())
 
 st.set_page_config(page_title="Flexible connection deal analyst", layout="wide")
 
