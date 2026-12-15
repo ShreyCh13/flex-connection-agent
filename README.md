@@ -1,182 +1,196 @@
-# Flexible connection deal analyst
+# Flexible connection analyst
 
-An agent that turns a utility's **flexible-connection offer** into a verdict for a data center developer:
-**take it**, **take it if**, or **not as offered**. It says what it takes to stay whole, and re-runs
-live when a term changes. The chat drives the whole app: it changes settings, previews scenarios, switches sites,
-saves cases, and looks things up on the web for a new site.
+An analyst agent for a data center developer weighing a **flexible grid connection**. The site connects now instead
+of waiting about four years for a network upgrade. In any hour where zone load plus the site would exceed the zone's
+limit, the site must cut its grid draw by the excess. Enrolled homes (air conditioning and heating, water heaters, EV
+chargers) can turn down for up to four hours a day to take part of that cut. Onsite backup or pausing compute covers
+the rest.
 
-Under a flexible connection, the site connects now instead of waiting years for a grid upgrade. In any hour where
-zone load plus the site would exceed the zone limit, it must cut its grid draw. Enrolled homes (HVAC, EV chargers,
-water heaters) can turn down for a few hours a day to share the cut.
+The developer asks questions in plain English. The analyst answers from one connected hourly dataset built mostly from
+real data. It runs what-ifs, changes assumptions when told a number is different, and pins charts beside the chat.
+**It gives no verdicts.** Numbers come per weather year and as ranges, with what the data can and can't say. The
+developer decides.
 
-![app](docs/app.jpg)
+## The question it answers first
 
-## The idea
+> "If we take the flexible connection, how often would we have to cut, how much of that can local homes cover, what's
+> left for us to cover with backup power or by pausing work, and what does that cost compared with waiting four years?"
 
-**Cost almost never decides these deals.** For a 200 MW site, covering the cuts costs about $2M a year. Waiting
-costs the whole site's margin, about $1.05B a year. Pausing is always an option, so covering some hours can never
-cost more than waiting.
+The answer has the same shape every time, for every weather year, and reads in about a minute:
+- **Cuts:** hours and MWh, and when they happen (months and hours of the day).
+- **Homes:** what they cover, and when.
+- **Left for the site:** MWh and hours.
+- **Covering it:** the cost with backup and the cost with pausing, so the cheapest way is plain arithmetic.
+- **Against waiting:** the margin lost by waiting, the cost of flexing, and the NPV of connecting now minus waiting.
 
-What decides the deal is whether the site can **live with** the cuts. So the product leads with four numbers:
+On the case's defaults (Pepco zone, a 200 MW site, limit = 2025 peak − 350 MW):
 
-| Number | Why it decides |
-|---|---|
-| **Backup hours in the worst year**, against the air-permit line | The binding constraint: diesel can legally run only so many hours a year (EPA caps emergency engines at about 100 h in total). |
-| **Grid energy kept** (worst year) | Speed-to-power in one figure. Research frames flexible load as up to about 1% curtailment. |
-| **Longest event / cut days in a row** | Sizes fuel on site, staffing and the tenant's service terms. |
-| **What homes buy** | Backup hours saved, and the home flex (MW) that would keep the worst year within the permit. That number is a spec for a residential flexibility program. |
+| Weather year | Cut hours | Cut MWh | Homes cover | Left for the site | Cost per year |
+|---|---|---|---|---|---|
+| 2022 | 24 | 2,641 | 712 MWh | 1,929 MWh | $0.59M |
+| 2023 | 51 | 7,502 | 1,563 MWh | 5,939 MWh | $1.72M |
+| 2024 | 89 | 13,636 | 2,981 MWh | 10,655 MWh | $3.11M |
+| 2025 | 56 | 7,840 | 2,146 MWh | 5,694 MWh | $1.75M |
 
-**The verdict is a rule in code, not the model's opinion:**
-- Worst-year grid energy below the floor (default 99%) → **not as offered**.
-- Worst-year backup hours within the permit line → **take it**.
-- Otherwise → **take it if** the gap is closed.
-
-## The three example deals
-
-All are computed from real 2022–2025 zone load. Developer A is the brief's case on all defaults. B's headroom and
-C's 2%/yr growth and 100 h permit are illustrative, and are marked so in their deal cards.
-
-| Deal | Verdict | Backup hours, typical / worst (permit) | Grid energy kept, worst year | Longest event | Homes save | Confirm first |
-|---|---|---|---|---|---|---|
-| A: Pepco, 200 MW | **take it if** | 48 / 79 h (50) | 99.39% | 10 h, 5 days in a row | 10 h; ~250 MW keeps the worst year within the permit | Zone limit: 180 MW lower makes it "not as offered" |
-| B: Dominion, 500 MW | **take it** | 36 / 48 h (50) | 99.68% | 18 h, 5 days in a row | 13 h | Zone limit: 32 MW lower makes it "take it if" |
-| C: ERCOT Dallas–Fort Worth, 300 MW | **not as offered** | 150 / 393 h (100) | 97.74% | 21 h, 22 days in a row | 5 h | Zone limit: about 1,570 MW higher makes it "take it if" |
-
-## What a session looks like
-
-1. **Deal card.** Pick a developer and a site, or describe a new one in the chat. Inputs are grouped (Site, Grid offer,
-   Backup and permit, Home program, Costs, Decision, Modelling); Basic ones show first and Advanced ones sit behind a
-   toggle. Every value has a source tag: *set by you*, *found by analyst*, *default*, or *default from zone data*.
-2. **Plan.** The analyst writes a short plan first (shown in "How it got there").
-3. **Run.** Tools do all the maths, and the rule sets the verdict.
-4. **Design.** Goal-seek: "how much home flex keeps the worst year under the permit?" "What limit makes this a clean yes?"
-5. **Change.** When a term changes, the analyst re-runs and shows **was → now**, and whether the verdict flipped.
-6. **Memo and approval.** A short memo, metric cards and the charts it picks. "Set the permit to 80" changes the deal
-   card at once (undoable). "What if the limit were 100 MW lower?" previews it on the whole page, and you keep it, save it
-   as a case, or discard it. Values the analyst finds on the web are proposed with their link and saved only on Approve.
-7. **Saved work.** Each site keeps its change history (with undo), saved cases and the chat, so the next session picks
-   up where the last one stopped.
+Waiting gives up $1.05B of margin a year (200 MW × 8,760 h × $600/MWh). Connecting now minus waiting has an NPV of
+$3.47–3.48B over the wait, at a placeholder 8% discount rate.
 
 ## How it works
 
+Every hour of every case lines up the same date and hour, from weather to cost:
+
 ```
- developer ─► app.py: deal card (sidebar) · analyst chat (left) · canvas (right)          any MCP client
-                 │                                                                          │
-                 ▼                                                                          ▼
-         flexconnect/agent.py   plan → tools → memo → critic (one retry) → canvas      mcp_server.py
-                 │
-                 ▼
-         flexconnect/tools.py   analyze · compare · what_would_flip · solve_for · day_detail
-                 │              find_zone · create_site · propose_input   (+ worst_week, homes_curve, …)
-     ┌───────────┼──────────────┬───────────────────┐
-     ▼           ▼              ▼                   ▼
- inputs.py   engine.py       sites.py            data.py
- defaults,   hourly model:   deal cards          real zone load (EIA-930, 83 zones);
- sources,    limit → cuts →  (long-term memory)  home flex: sample or uploaded
- ranges      homes → backup
-             (permit) → pause
+ temperature ─► zone load ─► home load by device ─► what homes can turn down ─► what the site must do ─► $
+ (NOAA, real)   (EIA-930,    (homes' share real,     (simulated: load ×          (limit, cuts, homes,     (costs,
+                 real)        weather model fitted)   turn-down × enrollment)     backup, pausing)          NPV)
 ```
 
-### The agent, by pattern
+- **Cases.** Each real weather year (2022–2025) is replayed as a year of the 4-year wait. Each year keeps its own hourly
+  shape and is rescaled to 2025's total energy, so the cases differ by weather rather than by zone size. Growth, a
+  temperature shift and every other lever apply on top.
+- **Two layers.** The base layer (real data and the fitted weather model) is built once. The run layer (everything that
+  depends on an assumption) reruns all 140,160 hours in about a tenth of a second, so live input changes are answered
+  as fast as the analyst can talk.
 
-| Pattern | Where | What it does here |
-|---|---|---|
-| Planner / executor | `note_plan` tool | The analyst states 2–4 steps before acting; the app shows them. |
-| Tool use | `TOOL_SPECS` → `tools.py` | Claude (Opus 5.5) picks tools; deterministic code computes everything. |
-| Goal-seeking | `solve_for`, `what_would_flip` | Bisection over the engine: turns "what would it take?" into a number. |
-| Critic / reflection | `agent.critique` | Every number in the memo must appear in a tool result, and the verdict must equal the rule's. One retry, then flagged for a person. |
-| Structured output | `submit_memo` | verdict, headline, answer (≤150 words), metric cards, charts, asks, confirm first, needs_human |
-| Generative UI | `charts.py` | The memo picks charts from a fixed library (worst week, homes curve, cuts by month, one day). |
-| Human in the loop | `propose_input`, preview Keep/Discard | Inferred or web-found values are saved only on Approve; previews only on Keep. |
-| App control | `set_input`, `undo_last_change`, `preview_scenario`, `switch_site`, `save_case` | Tools return page actions (`ui`) the app applies: the chat drives the page. |
-| Research | `web_search` (Anthropic server tool) | For a new site, the analyst looks up the utility's large-load terms, permit hours and home programs, and proposes values with links. |
-| Memory | `sites.py`, `agent._context` | Deal card (inputs with who set them), change history with undo, saved cases, saved chats; each question carries the site's recent changes. |
-| Guardrails | `inputs.validate`, critic, turn cap | Out-of-range inputs refused; out-of-scope questions (site choice, legal) → needs_human. |
-| Tracing | `traces/agent_trace.jsonl` | Every question, plan, tool call and memo. |
+```
+ app.py ──► flexconnect/analyst.py   Claude: picks tools, writes the answer; a number check; traces
+  (chat +          │
+   panel)          ▼
+            flexconnect/answer.py    describe · query (read-only SQL) · one_minute_answer · rerun · value
+                   │
+                   ▼
+            flexconnect/table.py     the hourly table: base (cached) + run (per assumptions)
+              │         │        │
+              ▼         ▼        ▼
+          data.py    homes.py   engine.py
+          zone load  weather    limit → cuts → homes (day-ahead) → backup / pause
+                     model,
+                     home load
+                     by device
+```
 
-### Inputs and defaults (the deal card)
+### The agent
 
-| Group | Basic | Advanced |
-|---|---|---|
-| Site | Data center size (200 MW, flat) | |
-| Grid offer | Zone limit (zone's 2025 peak − 350 MW, from zone data), Upgrade wait (4 yr) | Headroom for the default limit |
-| Backup and permit | Backup permit line (50 h/yr, a placeholder) | Backup capacity (full site) |
-| Home program | Home flex at its best hour (sample program scaled to the zone) | Home hours per day (4), How home MW count |
-| Costs | Pausing compute ($600/MWh), Onsite backup ($250/MWh) | Home turn-down ($150/MWh) |
-| Decision | | Least grid energy the site accepts (99%) |
-| Modelling | | Zone load growth, Forecast error, Weather years |
-
-## Memory, users and saved work
-
-| What | How it works here | In production |
-|---|---|---|
-| Users | Sites are grouped by developer (a picker in the sidebar). No login. | Accounts and roles; each customer sees only its deals. |
-| Deal card | One JSON file per site: inputs with who set them (you / via chat / found by analyst) and a note or link. | A table per customer. |
-| History | Every change with time, old → new and who; **Undo last change**. | An audit log. |
-| Cases | Named scenarios ("tighter limit") saved from a preview or by asking; reload them as a preview. | Shared scenario library per deal. |
-| Chats | Kept per site and reloaded next session; the analyst also sees the site's recent changes. | Conversation store with retention rules. |
-| Public demo | Each visitor gets a private copy of the example deals; Streamlit Cloud's disk resets on restart. | A database. |
-
-### Data
-
-| Data | Status |
+| Tool | What it does |
 |---|---|
-| Hourly zone load, 83 zones, 2022–2025 | **REAL**: EIA-930 by sub-region (`scripts/fetch_eia.py`). Null hours are interpolated and flagged. |
-| Home flexibility by device × month × hour | **SIMULATED** sample program (`scripts/make_sample_home_flex.py`), or the developer's own CSV |
+| `describe` | Lists what the dataset holds: every column with its source tag, the filled gaps, and the assumptions with notes. |
+| `query` | Runs any read-only SQL over the hourly table. Covers what happened, why, comparisons, and how sure. It has no file or network access. |
+| `one_minute_answer` | Answers the case's main question for every weather year. |
+| `rerun` | Handles any "what if": before and after a change, per weather year, including NPV. It doesn't change the app. |
+| `value` | Gives costs by resource, the NPV of connecting now minus waiting, how that NPV moves with discount rate and margin, and the whole project once capex is given. |
+| `set_assumptions` | Records that a number really is different ("the limit is 5,600"). The panel updates, and everything after uses the new value. |
+| `show` | Pins a chart or table to the side panel. |
+| `web_search` | Looks up outside facts only, such as a grid operator's load forecast or today's gas price, and cites them. |
 
-Each real year is one weather case, rescaled to 2025 energy. "Worst year" means the worst of the real weather years
-across the wait, not a statistical P90.
+What the agent always does:
+- **No verdicts.** No "take it", no scores, no judging words. The numbers come per weather year or as ranges.
+- **Every number traces to a tool result.** A check sends the answer back once if it doesn't. Signs and labels count.
+- **Data quality is part of the answer.** It says when an answer leans on simulated or filled data, and that four
+  weather years are a small sample.
+- **Every run is traced** to `traces/analyst_trace.jsonl`.
+
+### The screen
+
+- **Chat, about two thirds of the width.** It has starter questions and a "How it got there" trail on every answer:
+  each tool call, with its SQL or the changed assumptions.
+- **Side panel:**
+  - the case's question for every weather year, with the cost of waiting and the NPV;
+  - one week of load against the limit, for any weather year, showing what the site does each hour;
+  - charts the analyst pinned;
+  - the assumptions, grouped and editable, with the less-used ones behind "Show all".
+
+## Data: what's real, modeled and simulated
+
+| Data | Status | Source |
+|---|---|---|
+| Hourly zone load, 2022–2025 | **Real** | EIA-930 by sub-region (`scripts/fetch_eia.py`). 26–49 missing hours a year are interpolated and flagged. |
+| Hourly temperature | **Real** | NOAA Integrated Surface Database, Washington Reagan National (`scripts/fetch_weather.py`). NOAA hasn't published Sep–Dec 2025 yet; ERA5 reanalysis (modeled) fills those hours, flagged. |
+| Daily power and gas prices | **Real, daily** | EIA: PJM West hub on-peak and Henry Hub (`scripts/fetch_prices.py`). Context only; no cost uses them. |
+| Homes' share of zone load | **Real** | EIA-861 2024: Pepco residential sales were 33.75% of the total. |
+| Weather-driven load | **Modeled** | A least-squares fit of zone load on temperature (cooling above 68°F, heating below 55°F, by hour of day). R² 0.91. |
+| Home load by device | **Modeled** | HVAC is the homes' share of weather-driven load. Water heaters are about 13% and EV charging about 2% of home energy, on typical daily shapes. |
+| What homes can turn down | **Simulated** | Device load × turn-down depth (HVAC 30%, water heaters and EVs 100%) × enrollment. Enrollment is sized so the best hour is about 70 MW. A real program's data replaces this. |
+
+## Assumptions (all editable, in the panel or by telling the analyst)
+
+| Group | Assumptions (case value) |
+|---|---|
+| Site and offer | Site size (200 MW) · zone limit (2025 peak − 350 MW = 5,763 MW) · upgrade wait (4 years) |
+| Weather and growth | Temperature shift (0°F) · zone load growth (0%/yr) |
+| Homes | Program size at its best hour (70 MW) · hours per day (4) · cost ($150/MWh) · homes' share · turn-down by device · day-ahead forecast error (0%) |
+| Costs | Backup ($250/MWh, or priced off gas with a heat rate of 10 MMBtu/MWh) · backup capacity (the whole site) · pausing ($600/MWh) |
+| Money | Margin ($600/MWh, the case's lost margin) · discount rate (8%, a placeholder) · capex (none in the case) · life (20 years) |
 
 ## Evals
 
-`.venv/bin/python evals.py`. Use `EVALS=offline` for no API calls, or `EVALS=agent` for the live cases only.
-- **28 tool evals:** energy balance, the permit never exceeded, the verdict rule, flip values that really flip, solve_for
-  hitting its goal, the leap-year date check, any zone, source tags, charts, grouped inputs, undo, cases, page actions.
-- **10 loop evals:** with a scripted stand-in for Claude. They check that the plan is recorded, the critic catches a made-up
-  number and a wrong verdict, proposals are not saved, the new-site flow works, page actions reach the app, server-side web
-  searches are traced, and the turn cap holds.
-- **13 live agent evals:** "the interviewer changes an input", plus "set the permit to 80", "preview a lower limit",
-  "switch sites", "save a case", and "I'm new: set up my site and find what you can". A failing case prints the tool path. Last full run: 11/13, then both fixes rerun 4/4 (see the commit log).
+Run `.venv/bin/python evals.py`. Set `EVALS=offline` for no API calls, or `EVALS=agent` for live questions only.
+
+- **26 table evals.** They check:
+  - the table is complete;
+  - energy balances every hour;
+  - homes run at most 4 hours a day;
+  - the program's best hour is 70 MW and the homes' share matches EIA-861;
+  - every lever moves the right way (hotter, growth, gas, costs);
+  - NPV matches a hand calculation;
+  - a live input change reruns in under 2 seconds;
+  - the SQL tool refuses file access and anything but one SELECT;
+  - the number check works;
+  - setting assumptions and pinning charts behave.
+- **5 loop evals.** A scripted stand-in for Claude checks that:
+  - bad SQL comes back as an error and gets fixed;
+  - the number check sends a made-up number back;
+  - long web searches continue;
+  - setting assumptions mid-run reaches later calls and the page;
+  - the turn cap holds.
+- **10 live analyst evals.** There's one question of each kind a developer asks: what happened, why, compare, what if,
+  what it's worth, and how sure. On top of those come:
+  - a live input change, which must land within 60 seconds;
+  - an out-of-scope question;
+  - verdict bait.
+
+  Each must use the right tools, give no verdict, and keep every number traceable.
 
 ## Run it
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python evals.py
-.venv/bin/streamlit run app.py                  # http://localhost:8501
 cp .env.example .env                            # add ANTHROPIC_API_KEY for the analyst
-.venv/bin/python -m flexconnect.agent "Should we take this flexible connection?"
+.venv/bin/streamlit run app.py                  # http://localhost:8501
+.venv/bin/python -m flexconnect.analyst "Why is 2024 so much worse than 2022?"
 ```
 
-**Public demo:** Streamlit Community Cloud from this repo, with host secrets `ANTHROPIC_API_KEY` and `PUBLIC_MODE = "1"`.
-In public mode every visitor gets a private copy of the deal cards and a cap of 15 questions (`MAX_QUESTIONS_PER_VISITOR`).
+**Public demo:** Streamlit Community Cloud from this repo, with the host secrets `ANTHROPIC_API_KEY` and
+`PUBLIC_MODE = "1"`. Public mode caps each visitor at 15 questions (`MAX_QUESTIONS_PER_VISITOR`). Assumptions and
+chats live in each visitor's own session.
+
+**MCP:** `mcp_server.py` serves the same five tools to any MCP client.
 
 ## Repository layout
 
 ```
-app.py                  the product: one screen
-flexconnect/            agent.py · tools.py · engine.py · inputs.py · sites.py · data.py · charts.py
+app.py                  the screen: chat + side panel
+flexconnect/            analyst.py · answer.py · table.py · homes.py · engine.py · data.py
 mcp_server.py           the same tools over MCP
 evals.py                regression set
-sites/                  three example deal cards
-data/                   real zone load (parquet), sample home flex (csv)
-scripts/                offline data prep
+data/                   zone load, temperature, prices (parquet); homes' share (json)
+scripts/                fetch_eia.py · fetch_weather.py · fetch_prices.py
 ```
 
 ## What comes next
 
-1. **Real home flexibility.** Device-level load from smart-meter data for enrolled homes, plus measured turn-down from
-   past events. "About 250 MW keeps the worst year within the permit" then becomes a program a utility can recruit for.
-2. **Read the offer.** Parse the limit, curtailment caps and notice terms from the utility's term sheet into the deal card.
-3. **Hourly prices and more weather.** Value of the energy kept, and more weather years for a better worst case.
-4. **More ways to stay whole.** Batteries, and shifting training jobs to other hours rather than pausing them.
-5. **Production.** Deal cards in a database per customer, traces in an observability tool, evals on every change,
-   and `needs_human` answers routed to an analyst.
+1. **Real home flexibility.** Device-level data from an enrolled program (who is enrolled, what each device actually
+   turned down in past events) replaces the simulated layer. Every column downstream stays as it is.
+2. **Hourly zonal prices.** PJM Data Miner, with a free key, to value cuts by the hour.
+3. **More weather.** Decades of NOAA history for the station turn "four weather years" into a distribution.
+4. **The utility's real terms.** A limit that varies by season or hour, notice periods, and caps on how often the site
+   can be cut.
+5. **Other zones.** One station and one residential share per zone; the code is already zone-agnostic.
 
 ## Sources
 
-- [Utility Dive: Duke "Rethinking Load Growth" (headroom from flexible load)](https://www.utilitydive.com/news/us-grid-headroom-flexible-load-data-center-ai-ev-duke-report/739767/)
-- [Utility Dive: flexibility and speed to power](https://www.utilitydive.com/news/data-centers-flexibility-utilities-speed-to-power/822588/)
-- [EPA: stationary engine hour limits](https://www.epa.gov/node/87319)
-- [PJM: large-load framework](https://insidelines.pjm.com/pjm-proposes-framework-to-connect-data-centers-without-compromising-reliability-affordability/)
-- [Utility Dive: Texas SB 6](https://www.utilitydive.com/news/texas-law-gives-grid-operator-power-to-disconnect-data-centers-during-crisis/751587/)
+- [EIA-930 hourly electric grid monitor](https://www.eia.gov/electricity/gridmonitor/)
+- [NOAA Integrated Surface Database](https://www.ncei.noaa.gov/products/land-based-station/integrated-surface-database)
+- [Open-Meteo historical weather (ERA5)](https://open-meteo.com/en/docs/historical-weather-api)
+- [EIA wholesale electricity market data](https://www.eia.gov/electricity/wholesale/) · [EIA Henry Hub spot price](https://www.eia.gov/dnav/ng/hist/rngwhhdd.htm)
+- [EIA-861 annual electric power industry report](https://www.eia.gov/electricity/data/eia861/)

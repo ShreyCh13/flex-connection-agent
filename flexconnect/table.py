@@ -35,6 +35,7 @@ DEFAULTS = {
     "temp_shift_f": 0.0,           # every hour hotter (+) or colder (-) than the real year, in F
     "home_cap_mw": 70,             # home program size: MW it can turn down at its best hour in the real years
     "home_hours_per_day": 4,
+    "forecast_error_pct": 0.0,     # day-ahead load forecast error when choosing home hours (0 = perfect foresight)
     "res_share_pct": round(100 * homes.RES_SHARE["share"], 1),   # homes' share of zone load (EIA-861)
     "hvac_turn_down_pct": 100 * homes.TURN_DOWN["hvac"],
     "wh_turn_down_pct": 100 * homes.TURN_DOWN["wh"],
@@ -79,7 +80,8 @@ COLUMNS = {
     "limit_mw": ("assumption", "zone limit (MW)"),
     "over_mw": ("calc", "zone + data center - limit, when positive (MW)"),
     "cut_mw": ("calc", "MW the site must cut: over_mw, at most the site's own load"),
-    "homes_called_mw": ("calc", "MW of homes called (up to home_hours_per_day hours a day, the hours that save most)"),
+    "homes_called_mw": ("calc", "MW of homes called (up to home_hours_per_day hours a day, chosen day-ahead on a load "
+                        "forecast with forecast_error_pct error)"),
     "homes_cover_mw": ("calc", "MW of the cut the homes take off the data center"),
     "left_mw": ("calc", "MW the data center still has to cover after homes"),
     "backup_mw": ("calc", "MW covered by onsite backup"),
@@ -189,7 +191,7 @@ def gas_2025_avg():
 def _engine_params(a):
     return {"dc_mw": a["dc_mw"], "limit_mw": a["limit_mw"], "homes_rule": "brief", "home_hours_per_day": a["home_hours_per_day"],
             "home_cost": a["home_cost"], "backup_cost": a["backup_cost"], "backup_mw": a["backup_mw"],
-            "pause_cost": a["pause_cost"], "fcst_mape_pct": 0.0, "permit_hours": None}
+            "pause_cost": a["pause_cost"], "fcst_mape_pct": a["forecast_error_pct"], "permit_hours": None}
 
 
 def _devices(b, model, a, shift):
@@ -217,7 +219,8 @@ def _run(key):
         flex = {d: avail[d][m].reshape(365, 24) for d in avail}
         for k in range(1, int(a["wait_years"]) + 1):
             zone = zone_all[m].reshape(365, 24) * (1 + a["growth_pct"] / 100) ** (k - 1)
-            r = engine.run_year(zone, zone, p, flex)        # homes chosen on the day's load (perfect foresight)
+            fcst = engine._forecast(zone, a["forecast_error_pct"], np.random.default_rng(wy * 10 + k))
+            r = engine.run_year(zone, fcst, p, flex)        # homes chosen on a day-ahead forecast of the day's load
             f = rows.drop(columns="zone_mw_2025").assign(wait_year=k, zone_mw=zone.ravel())
             f["temp_f"] = (rows.temp_f + a["temp_shift_f"]).round(1)
             f["weather_mw"] = wx_all[m]

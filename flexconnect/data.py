@@ -3,7 +3,7 @@ data.py - data adapters. The rest of the product asks for data only through thes
 so a new source (a utility's own hourly data, a developer's upload, a live feed) plugs in here.
 
   Zone load       REAL: EIA-930 hourly demand for 83 US grid zones, 2022-2025 (scripts/fetch_eia.py)
-  Home flex       SAMPLE (simulated) program by device x month x hour, or a developer's uploaded CSV
+Temperature, prices and the homes' share are read in table.py and homes.py (scripts/fetch_weather.py, fetch_prices.py).
 
 Time convention: hour-ending EST (UTC-5), so every day has 24 hours. Feb 29 is dropped.
 """
@@ -25,11 +25,8 @@ def _query(sql):
 
 ROOT = Path(__file__).resolve().parent.parent
 ZONE_FILE = ROOT / "data" / "zones_load_2022_2025.parquet"
-SAMPLE_FLEX_FILE = ROOT / "data" / "sample_home_flex.csv"
 YEARS = (2022, 2023, 2024, 2025)
 BASE_YEAR = 2025
-DEVICES = ("hvac_mw", "ev_mw", "wh_mw")
-MONTH_OF_DAY = pd.date_range("2025-01-01", periods=365).month.values - 1   # month index (0-11) of each day
 
 # Friendly names for zones developers ask about most; every other zone is listed by its EIA code.
 ZONE_NAMES = {
@@ -45,28 +42,6 @@ ZONE_NAMES = {
     "CISO-PGAE": "PG&E (Northern California)", "CISO-SCE": "Southern California Edison", "CISO-SDGE": "SDG&E (San Diego)",
     "NYIS-ZONJ": "NYISO Zone J (New York City)", "NYIS-ZONK": "NYISO Zone K (Long Island)", "NYIS-ZONA": "NYISO Zone A (West)",
 }
-
-
-@lru_cache(maxsize=1)
-def zone_catalog():
-    """Every zone with its name and base-year peak. Small table, cached."""
-    df = _query(f"""select zone, max(mw) filter (where year(utc - interval 5 hour - interval 1 hour) = {BASE_YEAR}) peak_mw,
-                               count(*) as n_hours from '{ZONE_FILE}' group by zone order by zone""")
-    df["name"] = df.zone.map(ZONE_NAMES).fillna(df.zone)
-    return df
-
-
-def find_zones(query, limit=8):
-    """Zones whose code or name contains every word of the query (case-insensitive)."""
-    cat = zone_catalog()
-    words = [w.lower() for w in str(query).replace(",", " ").split()]
-    hay = (cat.zone + " " + cat.name).str.lower()
-    hits = cat[hay.apply(lambda h: all(w in h for w in words))]
-    return [{"zone": r.zone, "name": r.name, "peak_mw_2025": round(float(r.peak_mw))} for r in hits.head(limit).itertuples()]
-
-
-def zone_exists(zone):
-    return zone in set(zone_catalog().zone)
 
 
 @lru_cache(maxsize=16)
@@ -94,52 +69,3 @@ def weather_case(zone, year):
 
 def zone_peak(zone):
     return float(_year_matrix(_zone_hours(zone), BASE_YEAR).max())
-
-
-def zone_quality(zone):
-    """Per year: hours, nulls, duplicates, peak. Problems are flagged, never hidden."""
-    df = _zone_hours(zone).copy()
-    df["yr"] = (df.est - pd.Timedelta(hours=1)).dt.year
-    years, issues = {}, []
-    for y in YEARS:
-        d = df[df.yr == y]
-        expected = 8784 if y % 4 == 0 else 8760
-        nulls, dups = int(d.mw.isna().sum()), int(d.est.duplicated().sum())
-        years[y] = {"hours": len(d), "nulls": nulls, "duplicates": dups,
-                    "peak_mw": float(d.mw.max()) if len(d) else None,
-                    "peak_at_est": str(d.loc[d.mw.idxmax(), "est"]) if d.mw.notna().any() else None}
-        if len(d) < expected:
-            issues.append(f"{y}: {expected - len(d)} hours missing (interpolated)")
-        if nulls:
-            issues.append(f"{y}: {nulls} null hours (interpolated)")
-        if dups:
-            issues.append(f"{y}: {dups} duplicate hours (first kept)")
-        if len(d) and d.mw.min() <= 0:
-            issues.append(f"{y}: zero or negative load values")
-    return {"zone": zone, "source": "EIA-930 hourly demand by sub-region (REAL)", "years": years, "data_issue": issues or None}
-
-
-@lru_cache(maxsize=16)
-def _flex_file(path):
-    f = pd.read_csv(path)
-    missing = {"month", "hour", *DEVICES} - set(f.columns)
-    if missing:
-        raise ValueError(f"home flex file is missing columns {sorted(missing)}")
-    return f
-
-
-def home_flex(peak_mw, path=None):
-    """MW each device can turn down, as 365 x 24 arrays, scaled so the program's best hour = peak_mw."""
-    f = _flex_file(str(path or SAMPLE_FLEX_FILE))
-    scale = peak_mw / float(f[list(DEVICES)].sum(axis=1).max())
-    out = {}
-    for c in DEVICES:
-        mh = np.zeros((12, 24))
-        mh[f.month - 1, f.hour - 1] = f[c].values * scale
-        out[c] = mh[MONTH_OF_DAY]
-    return out
-
-
-def sample_flex_share():
-    """Sample program's best hour as a share of its home zone's peak (66 MW in a 6.1 GW zone): the default scaling rule."""
-    return float(_flex_file(str(SAMPLE_FLEX_FILE))[list(DEVICES)].sum(axis=1).max()) / zone_peak("PJM-PEP")

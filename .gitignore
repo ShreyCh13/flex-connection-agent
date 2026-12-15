@@ -3,6 +3,3 @@ __pycache__/
 .env
 traces/
 data/raw_eia/
-# site profiles created while using the app stay local; the examples ship
-sites/*
-!sites/example-*.json

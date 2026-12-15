@@ -40,6 +40,7 @@ def describe(changes=None):
             "temp_shift_f": "every hour of every weather year this many F hotter (+) or colder (-); moves zone load "
                             "and home HVAC through the fitted weather model",
             "home_cap_mw": "home program size at its best hour in the real years; enrollment is sized to it",
+            "forecast_error_pct": "homes are scheduled day-ahead; with an error, some calls land on the wrong hours",
             "gas_usd_mmbtu": f"when set, backup $/MWh = backup_heat_rate x gas + {round(table.backup_non_fuel(a), 2)} "
                              f"non-fuel (that keeps $250 at 2025's average Henry Hub of ${table.gas_2025_avg()})",
         },
