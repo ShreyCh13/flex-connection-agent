@@ -191,10 +191,18 @@ def _trace(record):
         f.write(json.dumps(record, default=str) + "\n")
 
 
+def _client():
+    """The app's own key, sent straight to Anthropic. A shell can carry a proxy address or a token meant for another
+    tool (ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN); the SDK would pick those up and the key would be refused."""
+    for name in ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"):
+        os.environ.pop(name, None)
+    return anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
+
+
 def run(question, history=None, client=None, verbose=False, current=None):
     """Answer one question. history: earlier turns of this chat (plain text). current: the app's assumption changes.
     Returns the answer, the steps, the page actions for the app (set assumptions, pin), and the time taken."""
-    client = client or anthropic.Anthropic()
+    client = client or _client()
     current = dict(current or {})
     note = f"[Current assumptions changed from the case's values: {json.dumps(current)}]\n\n" if current else ""
     messages = list(history or []) + [{"role": "user", "content": note + question}]
