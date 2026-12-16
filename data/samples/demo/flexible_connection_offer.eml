@@ -1,0 +1,26 @@
+From: Interconnection Team <interconnection@riverbend-transmission.example>
+To: Site Development <dev@example.com>
+Date: Mon, 14 Dec 2026 09:30:00 -0500
+Subject: Flexible connection offer - 300 MW data center near Richmond, VA
+Content-Type: text/plain; charset=utf-8
+
+SAMPLE DOCUMENT - Riverbend Transmission Co. is fictional; this letter was written for a product demo.
+
+Thank you for your interconnection request for a 300 MW data center near Richmond, Virginia.
+
+A firm connection requires network upgrades that we expect to complete in 3 years.
+
+In the meantime we can offer a flexible connection, effective immediately, on these terms:
+
+1. Zone limit. In every hour, total zone load including your site must stay at or below 24,400 MW. In any hour
+   where it would exceed this limit, your site must reduce its grid draw by the excess.
+2. Summer limit. From June 1 to September 30 the limit is 24,100 MW.
+3. Notice. We will give at least 30 minutes' notice before a curtailment.
+4. Frequency. No more than 60 curtailment events per calendar year.
+5. Home flexibility. Our residential demand response program can be counted toward your curtailment, up to
+   4 hours per day.
+
+The offer is valid for 60 days.
+
+Interconnection Team
+Riverbend Transmission Co. (fictional)
