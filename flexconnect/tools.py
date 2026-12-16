@@ -12,6 +12,7 @@ import json
 from dataclasses import dataclass, field
 
 import duckdb
+import pandas as pd
 
 from . import ROOT, engine, projects, recheck, schema, sources, store
 
@@ -159,18 +160,31 @@ def map_columns(s, names):
             "devices": {k: {"label": v[0], "flexible_share": v[1], "other_names": v[2]} for k, v in schema.DEVICES.items()}}
 
 
-@tool("data", "Read-only SQL (DuckDB) on a project. Tables: hours (every hour of every weather year; columns from "
-      "project_info) and years (one row per weather year: cut_hours, cut_mwh, homes_mwh, left_mwh, backup_mwh, "
+@tool("data", "Read-only SQL (DuckDB). With a project_id: tables hours (every hour of every weather year; columns "
+      "from project_info) and years (one row per weather year: cut_hours, cut_mwh, homes_mwh, left_mwh, backup_mwh, "
       "paused_mwh, cost_homes, cost_backup, cost_paused, cost_year, grid_bill, event_cut_hours, cut_days, peak_cut_mw, "
-      "heat_wave_days, cold_snap_days, mwh_run). Aggregate; at most 200 rows come back.", ["project_id", "sql"],
-      project_id=PID, sql=S)
-def query(s, project_id, sql):
+      "heat_wave_days, cold_snap_days, mwh_run). Without one: years for ALL projects, plus columns project, site_mw and "
+      "pick ('typical', '1-in-10 bad', 'worst' or ''), to compare projects. Aggregate; at most 200 rows come back.",
+      ["sql"], project_id=PID, sql=S)
+def query(s, sql, project_id=None):
     if not sql.lstrip().lower().startswith(("select", "with")):
         return {"error": "only SELECT queries"}
-    r = engine.run(project_id)
     con = duckdb.connect(config={"enable_external_access": False})
-    con.register("hours", engine.table(r))
-    con.register("years", r["summary"])
+    if project_id:
+        r = engine.run(project_id)
+        con.register("hours", engine.table(r))
+        con.register("years", r["summary"])
+    else:
+        frames = []
+        for p in store.projects():
+            r = engine.run(p["id"])
+            y = r["summary"].copy()
+            mark = {v: k for k, v in engine.picks(y).items()}
+            y.insert(0, "project", p["name"])
+            y.insert(1, "site_mw", r["a"]["dc_mw"])
+            y["pick"] = y.weather_year.map(mark).fillna("")
+            frames.append(y)
+        con.register("years", pd.concat(frames, ignore_index=True))
     con.execute("SET lock_configuration = true")
     df = con.execute(sql).df()
     return {"rows": json.loads(df.head(200).to_json(orient="records", date_format="iso")), "row_count": len(df)}
@@ -214,11 +228,12 @@ def stress_test(s, project_id, hotter_f=0, longer_days=0, growth_years=0, change
 
 
 # ---- show -----------------------------------------------------------------------------------------------------------
-@tool("show", "Draw a chart in the chat from a query on a project.", ["project_id", "sql", "x", "y", "title"],
+@tool("show", "Draw a chart in the chat from a query (one project, or all projects without a project_id, as in "
+      "query). The ONLY way to show a chart.", ["sql", "x", "y", "title"],
       project_id=PID, sql=S, x=S, y={"type": "array", "items": {"type": "string"}}, title=S,
       kind={"type": "string", "enum": ["bar", "line", "area"]})
-def chart(s, project_id, sql, x, y, title, kind="bar"):
-    out = query(s, project_id, sql.replace("LIMIT 200", "") if "limit" in sql.lower() else sql)
+def chart(s, sql, x, y, title, kind="bar", project_id=None):
+    out = query(s, sql, project_id)
     if "error" in out:
         return out
     missing = [c for c in [x, *y] if out["rows"] and c not in out["rows"][0]]

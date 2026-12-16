@@ -29,7 +29,7 @@ stress tests. It never gives a verdict: the developer decides.
 | Semantic layer | `flexconnect/schema.py` | Every input, column, home device and headline number defined once, with its "?" text. Device names from uploads (e.g. `HVAC_Cooling_kW`) map to known devices |
 | Data | `sources.py`, `projects.py` | Fetchers, upload reader, project setup. Every input records where it came from: the case, fetched, uploaded, researched, entered, assumed |
 | Engine | `engine.py` | Inputs → the hourly table for all 51 weather years at once (under a second) → typical / 1-in-10 bad / worst, NPV, stress tests |
-| Checks | `recheck.py`, `evals.py` | A second, plain calculation after every change; 26 offline checks + 7 live questions |
+| Checks | `recheck.py`, `evals.py` | A second, plain calculation after every change; 27 offline checks + 7 live questions |
 | Agents | `agent.py`, `tools.py`, `skills/` | Analyst (tool loop + number check), research, lessons |
 | Memory | `store.py` | Postgres online (`DATABASE_URL`), SQLite locally |
 | Screens | `app.py`, `views/`, `ui.py` | Projects · Project (Answer / Weather and risk / Data and setup) · New project · Ask · Behind the scenes. The analyst also pops up on every page |

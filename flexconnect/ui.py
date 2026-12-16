@@ -157,7 +157,7 @@ def inputs_panel(pid, key="in"):
         for k, (label, unit, default, help_, ways) in schema.INPUTS.items():
             c1, c2 = st.columns([3, 2], vertical_alignment="bottom")
             v = c1.number_input(f"{label} ({unit})", value=None if a.get(k) is None else float(a[k]), help=help_,
-                                key=f"{key}_{k}", placeholder="worked out from the data",
+                                key=f"{key}_{k}_{p['updated']}", placeholder="worked out from the data",
                                 format="%.2f" if "%" in unit else "%.0f")
             src = p["sources"].get(k, {"how": "assumed", "note": "default"})
             note = src.get("note", "") if src.get("note") not in ("the case", "default") else ""

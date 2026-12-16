@@ -1,7 +1,7 @@
 {
- "time": "2026-12-16T04:27",
- "passed": 26,
- "total": 26,
+ "time": "2026-12-16T04:34",
+ "passed": 27,
+ "total": 27,
  "results": [
   {
    "group": "engine",
@@ -155,9 +155,15 @@
   },
   {
    "group": "loop",
+   "check": "a chart can compare every project",
+   "pass": true,
+   "seconds": 0.1
+  },
+  {
+   "group": "loop",
    "check": "the turn cap holds",
    "pass": true,
-   "seconds": 0.2
+   "seconds": 0.1
   }
  ]
 }

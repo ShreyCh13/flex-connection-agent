@@ -87,7 +87,7 @@ it *knows how to do*: a short written procedure it reads when relevant (`skills/
 **Evals:**
 - An **independent recheck** recalculates the headline numbers a second, plain way after every change. It runs
   out of sight.
-- `evals.py` holds 26 offline checks and 7 live questions. The offline checks cover: the rules hold every hour; levers
+- `evals.py` holds 27 offline checks and 7 live questions. The offline checks cover: the rules hold every hour; levers
   move the right way; NPV matches a hand calculation; device names map correctly; memory survives a round trip; and the
   agent loop recovers from errors. The live questions cover: the right tool for each kind of question, no verdicts, and
   every number traced.

@@ -146,6 +146,9 @@ LOOP = [
     ("saving an input reaches the page", lambda: (lambda s: (agent.run("q", s, llm=Scripted(
         ("tool_use", [use("set_inputs", project_id=PID, changes={"growth_pct": 1.0}, source="eval")]),
         ("end_turn", [say("Saved.")]))), {"changed": PID} in s.ui)[1])(tools.Session())),
+    ("a chart can compare every project", lambda: (lambda s: tools.TOOLS["chart"](
+        s, sql="select project, cut_hours from years where pick = '1-in-10 bad'", x="project", y=["cut_hours"],
+        title="t")["points"] == len(store.projects()) and len(s.ui) == 1)(tools.Session())),
     ("the turn cap holds", lambda: len(agent.run("q", tools.Session(), llm=Scripted(
         *[("tool_use", [use("list_projects")])] * agent.MAX_TURNS))["steps"]) == agent.MAX_TURNS),
 ]
