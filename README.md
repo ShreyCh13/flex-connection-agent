@@ -62,10 +62,8 @@ flowchart TB
         PAN["Analyst panel"]
         CHK["Behind the scenes<br/>logs, lessons"]
     end
-    D -- tools read it --> A
-    A -- fetch, upload, apply --> D
-    A -- answers, proposals --> U
-    U -- questions, Apply --> A
+    D <-->|"tools read it · fetch, upload, apply"| A
+    A <-->|"answers, proposals · questions, Apply"| U
     classDef notyet stroke-dasharray: 5 5
     class BID,PG notyet
 ```
