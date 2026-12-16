@@ -94,7 +94,17 @@ def homes_roundtrip():
     return ok
 
 
+def saved_inputs_take_effect():
+    """A saved input (a limit the utility gives) changes the numbers, and putting it back restores them."""
+    before = engine.run(PID)["limit"]
+    projects.set_inputs(PID, {"limit_mw": 5650}, "entered", "eval")
+    after = engine.run(PID)["limit"]
+    projects.set_inputs(PID, {"limit_mw": None}, "assumed", "default")
+    return after == 5650 and engine.run(PID)["limit"] == before
+
+
 MEMORY = [
+    ("a saved input changes the numbers", saved_inputs_take_effect),
     ("project + files round trip", lambda: store.project(PID)["name"].startswith("Pepco") and
         len(store.get_file(PID, "temperature")) > 400_000),
     ("uploaded home devices (incl. a new one) replace the model", homes_roundtrip),

@@ -152,7 +152,8 @@ def run(pid, changes=None, hotter_f=0.0, longer_days=0, growth_years=0):
 @lru_cache(maxsize=16)
 def _run(pid, stamp, changes, hotter_f, longer_days, growth_years):
     P = _prepared(pid, _stamp(pid))
-    p, a = P["p"], inputs(P["p"], json.loads(changes))
+    p = store.project(pid)                                  # today's inputs; P only holds what depends on the data
+    a = inputs(p, json.loads(changes))
     ev = events(P["T"], P["hot"], P["cold"])
     T = stress_weather(P["T"], ev, hotter_f, longer_days) if (hotter_f or longer_days) else P["T"]
     if hotter_f or longer_days:

@@ -83,7 +83,8 @@ def _rows(table, where=None, order="created", limit=None):
 
 # ---- projects and their files ---------------------------------------------------------------------------------------
 def save_project(p):
-    p = {**p, "id": p.get("id") or uuid.uuid4().hex[:8], "updated": now(), "created": p.get("created") or now()}
+    stamp = datetime.now(timezone.utc).isoformat()          # to the microsecond: it keys the engine's cache
+    p = {**p, "id": p.get("id") or uuid.uuid4().hex[:8], "updated": stamp, "created": p.get("created") or now()}
     with db().begin() as c:
         c.execute(T["projects"].delete().where(T["projects"].c.id == p["id"]))
         c.execute(T["projects"].insert().values(id=p["id"], body=json.dumps(p, default=str), updated=p["updated"]))
@@ -112,7 +113,7 @@ def put_file(pid, name, df, **meta):
     with db().begin() as c:
         c.execute(T["files"].delete().where((T["files"].c.project_id == pid) & (T["files"].c.name == name)))
         c.execute(T["files"].insert().values(project_id=pid, name=name, data=buf.getvalue(),
-                                             meta=json.dumps(meta, default=str), updated=now()))
+                                             meta=json.dumps(meta, default=str), updated=datetime.now(timezone.utc).isoformat()))
 
 
 def get_file(pid, name):
