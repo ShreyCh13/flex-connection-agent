@@ -10,7 +10,7 @@ import json
 import re
 import time
 
-from data import database
+from engine import database
 from . import calls, lessons, prompts, tools
 
 MAX_TURNS = 14
@@ -93,7 +93,7 @@ def run(question, session, history=(), llm=None, verbose=False, on_step=lambda t
 
 if __name__ == "__main__":
     import sys
-    from data import projects
+    from engine import projects
     projects.seed()
     r = run(" ".join(sys.argv[1:]) or "For the Pepco project: how often are we cut, what do homes cover, what's left, "
             "and what does it cost compared with waiting?", tools.Session(), verbose=True)

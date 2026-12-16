@@ -12,7 +12,7 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 from agents import analyst, tools
-from data import database, dictionary, engine
+from engine import calculate, database, dictionary
 
 PART_COLORS = {"grid_fits_mw": "#CBD5E1", "grid_homes_mw": "#0F766E", "backup_mw": "#F59E0B", "paused_mw": "#7C3AED"}
 INK, SOFT = "#334155", "#94A3B8"
@@ -54,7 +54,7 @@ def layout(fig, h=300, **kw):
 
 @st.cache_data(ttl=600, show_spinner=False)
 def card_data(pid, stamp):
-    return engine.headline(pid), engine.run(pid)["summary"][["weather_year", "cut_hours"]]
+    return calculate.headline(pid), calculate.run(pid)["summary"][["weather_year", "cut_hours"]]
 
 
 # ---- charts -----------------------------------------------------------------------------------------------------------

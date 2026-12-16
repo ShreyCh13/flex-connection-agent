@@ -1,0 +1,11 @@
+# engine/ — the machinery: gets the data, stores it, calculates the numbers
+
+No AI here. Plain code, so every number can be checked.
+
+| File | What it does |
+|---|---|
+| `dictionary.py` | **The dictionary.** Every input, column, home device and headline number, defined once with its "?" text. Also matches other people's column names (`HVAC_Cooling_kW`) to the right device |
+| `fetchers.py` | **Gets public data**: zone load (EIA-930), 51 years of weather, a city's location. Also reads uploaded files |
+| `projects.py` | **Makes and changes projects**: create, change an input, swap the zone or city, use an upload, go back to the model |
+| `calculate.py` | **The calculator.** A project's data and inputs → its hourly table for 51 weather years → hours cut, cost, NPV, stress tests |
+| `database.py` | **Reads and writes the database** (which lives in [`data/database/`](../data/database/)) |

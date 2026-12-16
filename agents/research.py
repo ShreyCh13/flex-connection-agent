@@ -1,11 +1,11 @@
 """
 research.py - the scraper agent: finds figures no fixed source has (a utility's limit, a zone's residential share)
 by searching the web, and returns them with sources. It saves nothing: the person decides what to use.
-The fixed public sources (zone load, weather) are plain code in data/fetchers.py; no AI needed there.
+The fixed public sources (zone load, weather) are plain code in engine/fetchers.py; no AI needed there.
 """
 import time
 
-from data import database
+from engine import database
 from . import calls, prompts
 
 

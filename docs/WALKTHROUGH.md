@@ -32,7 +32,7 @@ Think of a giant spreadsheet. Each row is one hour. The columns, left to right, 
 | Where the site's load came from | Grid under the limit + grid room made by homes + backup + paused, always adding up to the site | The rules |
 | Costs, grid price | Homes $150, backup $250, pausing $600 per MWh; the power bill for context | The case |
 
-The **semantic layer** (`data/dictionary.py`) is the dictionary for all of this: every column, input, device and headline
+The **semantic layer** (`engine/dictionary.py`) is the dictionary for all of this: every column, input, device and headline
 number is defined once with its plain-English meaning. That text is what you see behind every "?" in the app.
 It also translates other people's names: if a home-energy partner sends a column called `HVAC_Cooling_kW`, it is
 matched to "air conditioning". If a name is new, such as `Pool_Pump_kW`, it is added as a new device, and you set
@@ -135,20 +135,13 @@ it *knows how to do*: a short written procedure it reads when relevant (`agents/
 ## 6. Files
 
 ```
-app.py                  the front door: keys, database, the first two projects, the page list
-app/                    the screens: projects · project · new_project · ask · behind_the_scenes, and widgets
-agents/analyst.py       the chatbot: its loop and the number check
-agents/tools.py         its 17 tools
-agents/skills/          its know-how
-agents/research.py      the scraper agent (web search)
-agents/lessons.py       the self-improvement loop
-agents/recheck.py       the independent second calculation
-agents/evals.py         the regression set
-agents/prompts.py       the three system prompts;  agents/calls.py  the one place that talks to Claude
-data/dictionary.py      the semantic layer
-data/database.py        the memory
-data/fetchers.py        fixed public sources and the upload reader
-data/projects.py        making and changing projects
-data/engine.py          weather fit, 51 weather years, the rules, numbers, NPV, stress
-data/reference/         supporting datasets;  data/samples/  files to try uploading
+app.py            starts the app
+screens/          what you see: one file per page, the data cards, shared pieces
+agents/           the AI: analyst (the chatbot), tools, skills, research, lessons, recheck, evals, prompts
+engine/           the machinery: dictionary, fetchers, projects, calculate, database (the code)
+data/database/    the database itself (local.db on your computer; Postgres online)
+data/reference/   public datasets the app starts from
+data/samples/     files to try uploading
 ```
+
+Each folder has a README with one line per file.

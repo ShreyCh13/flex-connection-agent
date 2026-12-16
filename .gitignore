@@ -2,6 +2,5 @@
 __pycache__/
 .env
 .claude/
-data/local.db
-data/evals.db
+data/database/*.db
 data/reference/raw_eia/

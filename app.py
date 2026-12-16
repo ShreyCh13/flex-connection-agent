@@ -1,7 +1,7 @@
 """
 app.py - the front door. Run:  .venv/bin/streamlit run app.py
 
-Sets up the keys and the database, makes the first two projects, and lists the pages (in app/).
+Sets up the keys and the database, makes the first two projects, and lists the pages (in screens/).
 """
 import importlib
 import os
@@ -12,16 +12,16 @@ from pathlib import Path
 import streamlit as st
 
 # A host that keeps old code in memory after a git pull (Streamlit Cloud) gets the new code here, in dependency order.
-for name in ("data", "data.dictionary", "data.database", "data.fetchers", "data.engine", "data.projects",
+for name in ("engine", "engine.dictionary", "engine.database", "engine.fetchers", "engine.calculate", "engine.projects",
              "agents.calls", "agents.prompts", "agents.lessons", "agents.research", "agents.recheck", "agents.tools",
-             "agents.analyst", "app.widgets", "app.data_panel"):
+             "agents.analyst", "screens.widgets", "screens.data_panel"):
     mod = sys.modules.get(name)
     if mod and getattr(mod, "_loaded_at", 0) < Path(mod.__file__).stat().st_mtime:
         importlib.reload(mod)
         mod._loaded_at = time.time()
 
 from agents import calls  # noqa: E402
-from data import database, projects  # noqa: E402
+from engine import database, projects# noqa: E402
 
 st.set_page_config(page_title="Flexible connection analyst", page_icon=":material/bolt:", layout="wide")
 
@@ -56,11 +56,11 @@ if done and time.time() - when < 3:
     st.toast(done, icon=":material/check_circle:")
 
 page = st.navigation([
-    st.Page("app/projects.py", title="Projects", icon=":material/dashboard:", default=True),
-    st.Page("app/project.py", title="Project", icon=":material/insights:", url_path="project"),
-    st.Page("app/new_project.py", title="New project", icon=":material/add_circle:", url_path="new"),
-    st.Page("app/ask.py", title="Ask", icon=":material/forum:", url_path="ask"),
-    st.Page("app/behind_the_scenes.py", title="Behind the scenes", icon=":material/fact_check:", url_path="behind"),
+    st.Page("screens/projects.py", title="Projects", icon=":material/dashboard:", default=True),
+    st.Page("screens/project.py", title="Project", icon=":material/insights:", url_path="project"),
+    st.Page("screens/new_project.py", title="New project", icon=":material/add_circle:", url_path="new"),
+    st.Page("screens/ask.py", title="Ask", icon=":material/forum:", url_path="ask"),
+    st.Page("screens/behind_the_scenes.py", title="Behind the scenes", icon=":material/fact_check:", url_path="behind"),
 ])
 st.sidebar.caption(f"Memory: {database.kind()}" + ("" if st.session_state.has_key else
                                                     " · the analyst is off (no API key, or this visit's questions are used up)"))

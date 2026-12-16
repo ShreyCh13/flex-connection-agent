@@ -8,8 +8,8 @@ Or tell the analyst ("set up a 300 MW site near Houston") and it does the same t
 import streamlit as st
 
 from agents import recheck
-from app import data_panel, widgets
-from data import database, fetchers, projects
+from screens import data_panel, widgets
+from engine import database, fetchers, projects
 
 widgets.header("New project", "A site in a zone. Fetch what's public, upload what you have, research the rest, or just "
           "tell the analyst.")
@@ -62,7 +62,7 @@ else:
     c1, c2 = st.columns([1, 4])
     if c1.button("Open the project", type="primary"):
         st.session_state.pop("new_pid")
-        st.switch_page("app/project.py")
+        st.switch_page("screens/project.py")
     if c2.button("Start another"):
         st.session_state.pop("new_pid")
         st.rerun()

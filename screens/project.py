@@ -11,16 +11,16 @@ import io
 import pandas as pd
 import streamlit as st
 
-from app import data_panel, widgets
-from data import database, dictionary, engine, projects
+from screens import data_panel, widgets
+from engine import calculate, database, dictionary, projects
 
 ps = database.projects()
 if not ps:
-    st.switch_page("app/new_project.py")
+    st.switch_page("screens/new_project.py")
 ids = [p["id"] for p in ps]
 pid = st.session_state.get("pid") if st.session_state.get("pid") in ids else ids[0]
 p = database.project(pid)
-r, h = engine.run(pid), engine.headline(pid)
+r, h = calculate.run(pid), calculate.headline(pid)
 a, s = r["a"], r["summary"].set_index("weather_year")
 
 widgets.header(p["name"], f"{p['zone_name']} · {p['place']} · {a['dc_mw']:,.0f} MW site · limit {r['limit']:,.0f} MW · "
@@ -42,14 +42,14 @@ with answer:
                      help="Each of 51 years of real weather replayed on today's grid. Typical = the middle year by "
                           "hours cut. The latest year is the real metered load.")
     row = s.loc[y]
-    npv = engine.npv(pid)
+    npv = calculate.npv(pid)
     cols = st.columns(6)
     for c, (k, v) in zip(cols, [("cut_hours", row.cut_hours), ("cut_mwh", row.cut_mwh), ("homes_mwh", row.homes_mwh),
                                 ("left_mwh", row.left_mwh), ("cost_year", row.cost_year), ("npv", npv.loc[y])]):
         with c:
             widgets.metric(k, v, [float(npv.min()), float(npv.max())] if k == "npv" else h["range"].get(k))
 
-    df = engine.table(r, [y])
+    df = calculate.table(r, [y])
     cut = df[df.cut_mw > 0]
     if len(cut):
         months = cut.time.dt.strftime("%b").unique()
@@ -82,7 +82,7 @@ with answer:
 # ---- Weather and risk ------------------------------------------------------------------------------------------------
 def three(summary):
     """The typical, 1-in-10 bad and worst years of a set of 51."""
-    return {k: summary.set_index("weather_year").loc[y] for k, y in engine.picks(summary).items()}
+    return {k: summary.set_index("weather_year").loc[y] for k, y in calculate.picks(summary).items()}
 
 
 with risk:
@@ -119,7 +119,7 @@ with risk:
                       longer_days=c2.slider("Heat waves longer (days)", 0, 5, 1),
                       growth_years=c3.slider("More years of growth", 0, 10, 0),
                       changes={"limit_mw": r["limit"] - c4.slider("Limit lower by (MW)", 0, 300, 0, 25)})
-    run_s = engine.run(pid, stress.get("changes"), **{k: v for k, v in stress.items() if k != "changes"})
+    run_s = calculate.run(pid, stress.get("changes"), **{k: v for k, v in stress.items() if k != "changes"})
     after = three(run_s["summary"])
     for col, k in zip(st.columns(3), today):
         old, new = today[k], after[k]
@@ -143,7 +143,7 @@ with setup:
         if st.button("Delete for good", type="secondary"):
             database.delete_project(pid)
             st.session_state.pop("pid", None)
-            st.switch_page("app/projects.py")
+            st.switch_page("screens/projects.py")
 
 # ---- Output ----------------------------------------------------------------------------------------------------------
 SUMMARY = {"weather_year": "Weather year", "pick": "Typical / bad / worst", "cut_hours": "Hours cut", "cut_days": "Days with cuts", "cut_mwh": "Energy cut (MWh)",
@@ -169,7 +169,7 @@ with output:
 
     st.markdown("#### The hourly table")
     yo = st.selectbox("Weather year", order, format_func=lambda v: labels.get(v, str(v)), key="out_year")
-    hourly = engine.table(r, [yo])
+    hourly = calculate.table(r, [yo])
     st.dataframe(hourly, height=320, hide_index=True,
                  column_config={c: st.column_config.Column(lab, help=help_) for c in hourly.columns
                                 for lab, help_ in [dictionary.column_help(c)]})
@@ -180,7 +180,7 @@ with output:
         with widgets.working("Preparing the full table") as step:
             step("writing every hour of 51 weather years")
             buf = io.BytesIO()
-            labelled(engine.table(r)).to_csv(buf, index=False, compression={"method": "zip", "archive_name": "hourly.csv"})
+            labelled(calculate.table(r)).to_csv(buf, index=False, compression={"method": "zip", "archive_name": "hourly.csv"})
             st.session_state.full_zip = (pid, buf.getvalue())
     if st.session_state.get("full_zip", (None,))[0] == pid:
         c2.download_button("Download all 51 weather years (zip)", st.session_state.full_zip[1],

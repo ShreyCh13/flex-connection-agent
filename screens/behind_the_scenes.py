@@ -11,8 +11,8 @@ import pandas as pd
 import streamlit as st
 
 from agents import lessons
-from app import widgets
-from data import HERE, database
+from screens import widgets
+from engine import DATABASE, database
 
 widgets.header("Behind the scenes", "The checks, logs and lessons behind every number. The developer never has to look here.")
 checks, fb, activity, learn = st.tabs(["Checks", "Feedback", "Activity", "Lessons"])
@@ -23,7 +23,7 @@ with checks:
     c1, c2 = st.columns(2)
     c1.metric("Independent recheck", f"{ok} of {len(rc)} agree", help="A second, plain calculation (agents/recheck.py) of "
               "hours cut, MWh, homes, backup, pausing and cost, run after every change. Agree = within 0.5%.")
-    ev = HERE / "evals_last.json"
+    ev = DATABASE / "evals_last.json"
     if ev.exists():
         e = json.loads(ev.read_text())
         c2.metric("Evals", f"{e['passed']} of {e['total']} pass", help="agents/evals.py: engine, semantic layer, memory, "

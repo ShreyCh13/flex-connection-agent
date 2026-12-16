@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 import pandas as pd
 import sqlalchemy as sa
 
-from . import HERE
+from . import DATA, DATABASE
 
 M = sa.MetaData()
 T = {
@@ -46,11 +46,15 @@ def url():
     u = os.environ.get("DATABASE_URL", "").strip().strip('"')
     if u.startswith(("postgres://", "postgresql://")):
         return "postgresql+psycopg2://" + u.split("://", 1)[1]
-    return u or f"sqlite:///{HERE / 'local.db'}"
+    return u or f"sqlite:///{DATABASE / 'local.db'}"
 
 
 def db():
     global _engine
+    old = DATA / "local.db"                             # where the file used to live: move it once, keep its projects
+    if old.exists() and not (DATABASE / "local.db").exists():
+        DATABASE.mkdir(exist_ok=True)
+        old.rename(DATABASE / "local.db")
     if _engine is None:
         _engine = sa.create_engine(url(), pool_pre_ping=True)
         M.create_all(_engine)

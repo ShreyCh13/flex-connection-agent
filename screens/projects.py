@@ -1,13 +1,13 @@
 """Projects: every project as a card. The numbers are the typical weather year, with the range under each."""
 import streamlit as st
 
-from app import widgets
-from data import database, engine
+from screens import widgets
+from engine import calculate, database
 
 widgets.header("Projects", "Each project: a site in a zone, run against 51 years of real weather on today's grid.")
 ps = database.projects()
 if st.button("New project", icon=":material/add:"):
-    st.switch_page("app/new_project.py")
+    st.switch_page("screens/new_project.py")
 
 for row in range(0, len(ps), 2):
     for col, p in zip(st.columns(2), ps[row:row + 2]):
@@ -18,7 +18,7 @@ for row in range(0, len(ps), 2):
                 st.markdown(f"**{p['name']}**")
                 st.error(f"Can't run this project yet: {e}")
                 continue
-            a = engine.inputs(p)
+            a = calculate.inputs(p)
             st.markdown(f"#### {p['name']}")
             st.caption(f"{p['zone_name']} · {p['place']} · {a['dc_mw']:,.0f} MW site · limit {h['limit_mw']:,} MW")
             c1, c2, c3 = st.columns(3)
@@ -33,4 +33,4 @@ for row in range(0, len(ps), 2):
             st.plotly_chart(widgets.spread_bars(spread, h["picks"]), width="stretch", config=widgets.CFG, key=f"m_{p['id']}")
             if st.button("Open", key=f"open_{p['id']}", type="primary", icon=":material/arrow_forward:"):
                 st.session_state.pid = p["id"]
-                st.switch_page("app/project.py")
+                st.switch_page("screens/project.py")

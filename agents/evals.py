@@ -18,18 +18,18 @@ from types import SimpleNamespace as NS
 import numpy as np
 import pandas as pd
 
-os.environ["DATABASE_URL"] = "sqlite:///" + str(Path(__file__).parent.parent / "data" / "evals.db")   # its own, apart from the app's
-from data import HERE, database, dictionary, engine, projects  # noqa: E402
+os.environ["DATABASE_URL"] = "sqlite:///" + str(Path(__file__).parent.parent / "data" / "database" / "evals.db")   # its own, apart from the app's
+from engine import DATABASE, calculate, database, dictionary, projects# noqa: E402
 from agents import analyst as agent, calls, recheck, tools  # noqa: E402
 
 projects.seed()
 PID = next(p["id"] for p in database.projects() if "Pepco" in p["name"])
-R = engine.run(PID)
+R = calculate.run(PID)
 C, A = R["cols"], R["a"]
 
 
 def headline(**kw):
-    return engine.headline(PID, **kw)
+    return calculate.headline(PID, **kw)
 
 
 def timed(fn):
@@ -48,7 +48,7 @@ ENGINE = [
     ("the program's best hour is the case's 70 MW", lambda: abs(C["flex_mw"][R["years"].index(R["ref"])].max() - 70) < 0.1),
     ("the latest weather year is the real metered load", lambda: np.allclose(
         C["zone_mw"][R["years"].index(R["ref"])].ravel(),
-        engine._grids(database.get_file(PID, "zone_load"), "zone_mw", engine._offset("America/New_York"))[R["ref"]].ravel(),
+        calculate._grids(database.get_file(PID, "zone_load"), "zone_mw", calculate._offset("America/New_York"))[R["ref"]].ravel(),
         atol=0.5)),
     ("51 weather years, 1975-2025", lambda: R["years"][0] == 1975 and R["years"][-1] == 2025 and len(R["years"]) == 51),
     ("limit = 2025 peak - 350 MW", lambda: abs(R["limit"] - (6113 - 350)) < 1),
@@ -58,19 +58,19 @@ ENGINE = [
     ("bigger home program -> homes cover more", lambda: headline(changes={"home_cap_mw": 140})["typical"]["homes_mwh"] >
         headline()["typical"]["homes_mwh"]),
     ("pausing cheaper than backup -> nothing on backup", lambda: headline(changes={"backup_cost": 700})["typical"]["backup_mwh"] == 0),
-    ("NPV matches a hand calculation", lambda: abs(engine.npv(PID).loc[R["ref"]] - sum(
+    ("NPV matches a hand calculation", lambda: abs(calculate.npv(PID).loc[R["ref"]] - sum(
         (600 * s.mwh_run - s.cost_homes - s.cost_backup) / 1.08 ** (y + 1) for y in range(4)
-        for s in [engine.run(PID, growth_years=y)["summary"].set_index("weather_year").loc[R["ref"]]])) < 1),
+        for s in [calculate.run(PID, growth_years=y)["summary"].set_index("weather_year").loc[R["ref"]]])) < 1),
     ("the independent recheck agrees, every pick", lambda: all(recheck.recheck(PID, y)["ok"] for y in
-                                                                engine.picks(R["summary"]).values())),
-    ("a full rerun of 51 years takes under 3 s", lambda: timed(lambda: engine.run(PID, {"dc_mw": 201})) < 3),
+                                                                calculate.picks(R["summary"]).values())),
+    ("a full rerun of 51 years takes under 3 s", lambda: timed(lambda: calculate.run(PID, {"dc_mw": 201})) < 3),
 ]
 
 SEMANTIC = [
     ("device names map", lambda: [dictionary.match_device(n) for n in
                                   ["HVAC_cooling_kW", "Space Heating (MW)", "heat pump water heater", "EV charging", "Lighting", "pool pump"]]
         == ["cooling", "heating", "water", "ev", "other", None]),
-    ("every column of the hourly table has its ? text", lambda: all(dictionary.column_help(c)[1] for c in engine.table(R, [2025]).columns)),
+    ("every column of the hourly table has its ? text", lambda: all(dictionary.column_help(c)[1] for c in calculate.table(R, [2025]).columns)),
     ("every input and headline number has its ? text", lambda: all(v[3] for v in dictionary.INPUTS.values()) and
         all(v[1] for v in dictionary.METRICS.values())),
     ("the case's inputs are the defaults", lambda: (dictionary.DEFAULTS["dc_mw"], dictionary.DEFAULTS["headroom_mw"],
@@ -85,12 +85,12 @@ def homes_roundtrip():
     p = database.save_project({**database.project(PID), "id": None, "name": "eval copy", "created": None})
     for f in ("zone_load", "temperature"):
         database.put_file(p["id"], f, database.get_file(PID, f))
-    t = engine.table(R, [R["ref"]])
+    t = calculate.table(R, [R["ref"]])
     up = pd.DataFrame({"utc": t.time - pd.Timedelta(hours=-5), "HVAC cooling": t.res_cooling_mw,
                        "Space heating": t.res_heating_mw, "Pool pump": 20.0})
     projects.put_homes(p["id"], up, {"HVAC cooling": "cooling", "Space heating": "heating", "Pool pump": "pool_pump"},
                        {"pool_pump": 0.5}, "eval upload")
-    r2 = engine.run(p["id"])
+    r2 = calculate.run(p["id"])
     ok = r2["devices"] == ["cooling", "heating", "pool_pump"] and database.project(p["id"])["devices"]["pool_pump"] == 0.5
     database.delete_project(p["id"])
     return ok
@@ -98,27 +98,27 @@ def homes_roundtrip():
 
 def saved_inputs_take_effect():
     """A saved input (a limit the utility gives) changes the numbers, and putting it back restores them."""
-    before = engine.run(PID)["limit"]
+    before = calculate.run(PID)["limit"]
     projects.set_inputs(PID, {"limit_mw": 5650}, "entered", "eval")
-    after = engine.run(PID)["limit"]
+    after = calculate.run(PID)["limit"]
     projects.set_inputs(PID, {"limit_mw": None, "headroom_mw": None}, "assumed", "blank")   # blanks fall back to defaults
-    blank = engine.run(PID)["limit"]
+    blank = calculate.run(PID)["limit"]
     projects.reset_inputs(PID, ["limit_mw", "headroom_mw"])
-    return after == 5650 and blank == before and engine.run(PID)["limit"] == before
+    return after == 5650 and blank == before and calculate.run(PID)["limit"] == before
 
 
 def uploaded_series_are_used():
     """An uploaded site shape (busy only by day) and a flat $100 price are used; back to the model restores both."""
     utc = pd.date_range("2025-01-01 05:00", periods=8760, freq="h")
     day_only = pd.DataFrame({"utc": utc, "mw": [200.0 if 8 <= (t.hour - 5) % 24 < 20 else 50.0 for t in utc]})
-    before = engine.headline(PID)["typical"]["cut_hours"]
+    before = calculate.headline(PID)["typical"]["cut_hours"]
     projects.put_series(PID, "site_load", day_only, "eval")
     projects.put_series(PID, "grid_price", pd.DataFrame({"utc": utc, "usd_mwh": 100.0}), "eval")
-    r = engine.run(PID)
+    r = calculate.run(PID)
     used = abs(float(r["cols"]["grid_price"].mean()) - 100) < 0.5 and float(r["cols"]["dc_mw"].min()) == 50.0
     projects.drop_series(PID, "site_load")
     projects.drop_series(PID, "grid_price")
-    return used and engine.headline(PID)["typical"]["cut_hours"] == before
+    return used and calculate.headline(PID)["typical"]["cut_hours"] == before
 
 
 MEMORY = [
@@ -215,7 +215,7 @@ def main():
     passed = sum(r["pass"] for r in results)
     print(f"\n{passed}/{len(results)} passed")
     out = {"time": database.now()[:16], "passed": passed, "total": len(results), "results": results}   # read by the app
-    (HERE / "evals_last.json").write_text(json.dumps(out, indent=1))
+    (DATABASE / "evals_last.json").write_text(json.dumps(out, indent=1))
     database.log("eval", f"{passed}/{len(results)} passed", failed=[r["check"] for r in results if not r["pass"]])
     return passed == len(results)
 

@@ -11,8 +11,8 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from agents import recheck, research
-from app import widgets
-from data import database, dictionary, engine, fetchers, projects
+from screens import widgets
+from engine import calculate, database, dictionary, fetchers, projects
 
 FILE_TYPES = ["csv", "xlsx", "xls", "parquet", "json"]
 SOURCE = {"fetched": ":blue-badge[fetched]", "uploaded": ":green-badge[uploaded]", "modeled": ":orange-badge[modeled]",
@@ -130,8 +130,8 @@ def homes_upload(pid, key):
 def cards(pid, key):
     """Every column of the project's hourly table as a card, in the order the table reads."""
     p, files = database.project(pid), database.file_list(pid)
-    r = engine.run(pid)
-    a, t = r["a"], engine.table(r, [r["ref"]])                   # the latest year: real metered load
+    r = calculate.run(pid)
+    a, t = r["a"], calculate.table(r, [r["ref"]])                   # the latest year: real metered load
     day = t.groupby(t.time.dt.date)
 
     # 1 · Zone load and the limit

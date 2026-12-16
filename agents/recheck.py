@@ -3,15 +3,15 @@ recheck.py - a second, deliberately plain calculation of the headline numbers, w
 over days and hours in plain Python, from the hourly zone load and home flexibility. It runs after every project
 change and logs whether it agrees with the engine (within 0.5%). Nobody sees it unless they look behind the scenes.
 """
-from data import database, engine
+from engine import calculate, database
 
 TOLERANCE = 0.005
 
 
 def recheck(pid, weather_year=None):
-    r = engine.run(pid)
+    r = calculate.run(pid)
     a = r["a"]
-    y = weather_year or engine.picks(r["summary"])["typical"]
+    y = weather_year or calculate.picks(r["summary"])["typical"]
     i = r["years"].index(y)
     zone, flex = r["cols"]["zone_mw"][i].tolist(), r["cols"]["flex_mw"][i].tolist()
     site, limit = r["cols"]["dc_mw"][i].tolist(), r["limit"]

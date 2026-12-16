@@ -12,6 +12,26 @@ It never gives a verdict: the developer decides.
 **[Live app](https://shreych13-flex-connection-agent-app-sf1pep.streamlit.app/)** ·
 [plain-English walkthrough and demo script](docs/WALKTHROUGH.md)
 
+## Find your way around
+
+| Folder | What's in it | Start with |
+|---|---|---|
+| [`screens/`](screens/) | What you see: one file per page | `project.py` |
+| [`agents/`](agents/) | The AI: the chatbot, its tools, the research agent, the learning loop, the checks | `analyst.py` |
+| [`engine/`](engine/) | The machinery, no AI: gets public data, stores it, calculates every number | `calculate.py` |
+| [`data/`](data/) | Data only: **the database** ([`data/database/`](data/database/)), public datasets, sample files to upload | `database/README.md` |
+| [`docs/`](docs/) | A plain-English walkthrough and a 7-minute demo script | `WALKTHROUGH.md` |
+
+`app.py` starts the app. Each folder has its own short README.
+
+```mermaid
+flowchart LR
+    S["screens/<br/>what you see"] --> A["agents/<br/>the chatbot + its tools"]
+    S --> E["engine/<br/>fetch · store · calculate"]
+    A --> E
+    E --> D[("data/<br/>database · datasets")]
+```
+
 ## The idea in four parts
 
 ```mermaid
@@ -93,35 +113,6 @@ Temperature → zone load (a fit by hour of day) → home load by device → wha
 - **Stress tests:** worse than anything on record, such as hotter or longer heat waves, more load growth or a lower
   limit.
 
-## Where things are
-
-```
-app.py                  the front door: keys, database, the first two projects, the page list
-app/                    the screens
-  projects.py · project.py · new_project.py · ask.py · behind_the_scenes.py
-  data_panel.py         the data cards: one per column, with Fetch / Upload / Research and the analyst beside them
-  widgets.py            numbers with "?", charts, the chat (shared by every page)
-agents/                 the AI side
-  analyst.py            the orchestrator: the chatbot loop and the number check
-  tools.py              its 17 tools: projects · data · engine · charts · skills
-  skills/               know-how it reads when needed: the case, setting up a project, researching
-  research.py           the scraper agent (web search)
-  lessons.py            the self-improvement loop
-  recheck.py            the independent second calculation
-  evals.py              the regression set
-  prompts.py            all three system prompts, side by side
-  calls.py              the one place that talks to Claude
-data/                   the numbers
-  dictionary.py         the semantic layer
-  database.py           the memory (Postgres online, SQLite locally)
-  fetchers.py           fixed public sources and the upload reader
-  projects.py           making and changing projects
-  engine.py             inputs → hourly table × 51 weather years → headline numbers, NPV, stress
-  reference/            supporting datasets (zone load, prices, weather) and the scripts that built them
-  samples/              files to try uploading: messy real zone load; simulated home device data
-docs/WALKTHROUGH.md     plain-English guide, demo script, likely questions
-```
-
 ## Assumptions
 
 | | Value | Source |
@@ -146,8 +137,8 @@ cp .env.example .env                       # add ANTHROPIC_API_KEY; optional DAT
 .venv/bin/python -m agents.evals           # EVALS=offline for no API calls
 ```
 
-Online, `DATABASE_URL` points at any Postgres (Neon or Supabase free tiers work), so memory survives restarts.
-Without it the app uses a local SQLite file.
+**The database:** on your computer it's one file, `data/database/local.db`. Online, set `DATABASE_URL` to any Postgres
+(Neon's free tier works) so projects and chats survive restarts. More in [`data/database/`](data/database/).
 
 ## What I'd build next
 

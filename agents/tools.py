@@ -15,7 +15,7 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 
-from data import database, dictionary, engine, fetchers, projects
+from engine import calculate, database, dictionary, fetchers, projects
 from . import recheck
 from .research import research as research_agent
 
@@ -53,9 +53,9 @@ def _money(x):
 def list_projects(s):
     out = []
     for p in database.projects():
-        h = engine.headline(p["id"])
+        h = calculate.headline(p["id"])
         out.append({"id": p["id"], "name": p["name"], "zone": p["zone_name"], "place": p["place"],
-                    "site_mw": engine.inputs(p)["dc_mw"], "cut_hours_typical": h["typical"]["cut_hours"],
+                    "site_mw": calculate.inputs(p)["dc_mw"], "cut_hours_typical": h["typical"]["cut_hours"],
                     "cost_per_year_typical_usd": _money(h["typical"]["cost_year"]),
                     "npv_vs_waiting_typical_usd": _money(h["npv"]["typical"])})
     return {"projects": out}
@@ -65,7 +65,7 @@ def list_projects(s):
       "data files, the hourly table's columns, and facts about the data (weather years, fit, enrolled homes).", ["project_id"],
       project_id=PID)
 def project_info(s, project_id):
-    p, r = database.project(project_id), engine.run(project_id)
+    p, r = database.project(project_id), calculate.run(project_id)
     a = r["a"]
     return {"name": p["name"], "zone": p["zone_name"], "place": p["place"],
             "inputs": {k: {"label": v[0], "unit": v[1], "value": a.get(k), **p["sources"].get(k, {})}
@@ -74,7 +74,7 @@ def project_info(s, project_id):
                                                                      "flexible_share": {**{k: v[1] for k, v in dictionary.DEVICES.items()}, **p["devices"]}.get(d, 0)}
                                                                  for d in r["devices"]},
             "notes": p["notes"], "files": database.file_list(project_id),
-            "columns": {c: dictionary.column_help(c) for c in engine.table(r, [r["ref"]]).columns},
+            "columns": {c: dictionary.column_help(c) for c in calculate.table(r, [r["ref"]]).columns},
             "weather_years": f"{r['years'][0]}-{r['years'][-1]}", "latest_metered_year": r["ref"],
             "load_years": r["load_years"], "fit_r2": round(r["fit_r2"], 3),
             "enrolled_share_of_homes_pct": round(100 * r["enrolled_share"], 1),
@@ -90,18 +90,18 @@ def create_project(s, name, place, zone, site_mw=200, notes=""):
     s.project_id = p["id"]
     s.ui.append({"changed": p["id"]})
     recheck.recheck(p["id"])
-    return {"created": p["id"], "name": p["name"], "headline": engine.headline(p["id"])}
+    return {"created": p["id"], "name": p["name"], "headline": calculate.headline(p["id"])}
 
 
 @tool("projects", "SAVE new input values to a project (a fact the user states, or a researched figure they accept). "
       "For a hypothetical, use compare instead.", ["project_id", "changes"], project_id=PID, changes=CHANGES,
       source={"type": "string", "description": "where the value came from, in a few words"})
 def set_inputs(s, project_id, changes, source="told in chat"):
-    before = engine.headline(project_id)
+    before = calculate.headline(project_id)
     projects.set_inputs(project_id, changes, "research" if "http" in source else "entered", source)
     s.ui.append({"changed": project_id})
     recheck.recheck(project_id)
-    return {"saved": changes, "before": before, "after": engine.headline(project_id)}
+    return {"saved": changes, "before": before, "after": calculate.headline(project_id)}
 
 
 @tool("projects", "Put inputs back to their defaults (the case's value where it has one).", ["project_id", "inputs"],
@@ -109,23 +109,23 @@ def set_inputs(s, project_id, changes, source="told in chat"):
 def reset_inputs(s, project_id, inputs):
     projects.reset_inputs(project_id, inputs)
     s.ui.append({"changed": project_id})
-    return {"reset": inputs, "now": engine.headline(project_id)}
+    return {"reset": inputs, "now": calculate.headline(project_id)}
 
 
 @tool("projects", "SAVE flexible shares (0 to 1) for home devices, e.g. {\"cooling\": 0.4}.", ["project_id", "shares"],
       project_id=PID, shares=O)
 def set_devices(s, project_id, shares):
-    before = engine.headline(project_id)
+    before = calculate.headline(project_id)
     projects.set_devices(project_id, shares)
     s.ui.append({"changed": project_id})
-    return {"saved": shares, "before": before, "after": engine.headline(project_id)}
+    return {"saved": shares, "before": before, "after": calculate.headline(project_id)}
 
 
 @tool("projects", "Swap a project's data: zone='<EIA-930 code>' fetches that zone's load; place='<city>' fetches 51 "
       "years of weather there; back_to_model=['site_load'|'grid_price'|'homes'] drops an upload for the modeled series.",
       ["project_id"], project_id=PID, zone=S, place=S, back_to_model={"type": "array", "items": {"type": "string"}})
 def change_data(s, project_id, zone=None, place=None, back_to_model=()):
-    before = engine.headline(project_id)
+    before = calculate.headline(project_id)
     if zone:
         projects.fetch_zone(project_id, zone)
     if place:
@@ -134,7 +134,7 @@ def change_data(s, project_id, zone=None, place=None, back_to_model=()):
         projects.drop_series(project_id, name)
     s.ui.append({"changed": project_id})
     recheck.recheck(project_id)
-    return {"before": before, "after": engine.headline(project_id)}
+    return {"before": before, "after": calculate.headline(project_id)}
 
 
 @tool("projects", "Add a note to a project (the user's context, a decision, a source).", ["project_id", "text"],
@@ -189,15 +189,15 @@ def query(s, sql, project_id=None):
         return {"error": "only SELECT queries"}
     con = duckdb.connect(config={"enable_external_access": False})
     if project_id:
-        r = engine.run(project_id)
-        con.register("hours", engine.table(r))
+        r = calculate.run(project_id)
+        con.register("hours", calculate.table(r))
         con.register("years", r["summary"])
     else:
         frames = []
         for p in database.projects():
-            r = engine.run(p["id"])
+            r = calculate.run(p["id"])
             y = r["summary"].copy()
-            mark = {v: k for k, v in engine.picks(y).items()}
+            mark = {v: k for k, v in calculate.picks(y).items()}
             y.insert(0, "project", p["name"])
             y.insert(1, "site_mw", r["a"]["dc_mw"])
             y["pick"] = y.weather_year.map(mark).fillna("")
@@ -214,12 +214,12 @@ def query(s, sql, project_id=None):
       "the 1-in-10 bad and worst years, months with cuts, and the biggest cut days.", ["project_id"], project_id=PID,
       weather_year={"type": "integer", "description": "optional: details for this weather year"})
 def answer(s, project_id, weather_year=None):
-    h, r = engine.headline(project_id), engine.run(project_id)
+    h, r = calculate.headline(project_id), calculate.run(project_id)
     sm = r["summary"].set_index("weather_year")
     y = weather_year or h["picks"]["typical"]
     i = r["years"].index(y)
     cut = r["cols"]["cut_mw"][i]
-    months = engine.table(r, [y]).assign(m=lambda d: d.time.dt.strftime("%b")).groupby("m", sort=False).cut_mw
+    months = calculate.table(r, [y]).assign(m=lambda d: d.time.dt.strftime("%b")).groupby("m", sort=False).cut_mw
     days = cut.sum(-1).argsort()[::-1][:5]
     return {**h, "years_compared": sm.loc[list(h["picks"].values()), ["cut_hours", "cut_mwh", "homes_mwh", "left_mwh",
                                                                        "cost_year"]].reset_index().to_dict("records"),
@@ -232,7 +232,7 @@ def answer(s, project_id, weather_year=None):
 @tool("engine", "What-if: before and after a change to the inputs, nothing saved.", ["project_id", "changes"],
       project_id=PID, changes=CHANGES)
 def compare(s, project_id, changes):
-    return {"changes": changes, "before": engine.headline(project_id), "after": engine.headline(project_id, changes)}
+    return {"changes": changes, "before": calculate.headline(project_id), "after": calculate.headline(project_id, changes)}
 
 
 @tool("engine", "Stress test beyond the weather on record: every heat wave hotter_f °F hotter and longer_days longer, "
@@ -241,8 +241,8 @@ def compare(s, project_id, changes):
       growth_years={"type": "integer"}, changes=CHANGES)
 def stress_test(s, project_id, hotter_f=0, longer_days=0, growth_years=0, changes=None):
     st = dict(hotter_f=float(hotter_f), longer_days=int(longer_days), growth_years=int(growth_years))
-    return {"stress": st, "changes": changes or {}, "before": engine.headline(project_id),
-            "after": engine.headline(project_id, changes, **st)}
+    return {"stress": st, "changes": changes or {}, "before": calculate.headline(project_id),
+            "after": calculate.headline(project_id, changes, **st)}
 
 
 # ---- show -----------------------------------------------------------------------------------------------------------

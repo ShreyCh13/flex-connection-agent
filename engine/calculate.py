@@ -1,5 +1,5 @@
 """
-engine.py - a project's inputs -> its hourly table for every weather year, and the numbers people read.
+calculate.py - a project's inputs -> its hourly table for every weather year, and the numbers people read.
 
   1 calendar     the latest full year of zone load, local standard time, 365 days x 24 hours
   2 weather fit  zone load against temperature, hour by hour: cooling above 65°F, heating below 55°F

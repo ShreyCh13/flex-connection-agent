@@ -2,7 +2,7 @@
 prompts.py - the system prompts of the three agents, side by side so they can be read and compared.
 Approved lessons are added to the analyst's prompt at run time (lessons.py).
 """
-from data import dictionary
+from engine import dictionary
 
 ANALYST = """You are the analyst inside an app for data center developers. A developer can connect a site now on a \
 flexible connection instead of waiting years for a grid upgrade; in any hour where zone load + the site would go over \

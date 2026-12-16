@@ -1,8 +1,8 @@
 """Ask: the analyst on a full page, about one project or all of them. Conversations are kept per project."""
 import streamlit as st
 
-from app import widgets
-from data import database
+from screens import widgets
+from engine import database
 
 ps = database.projects()
 opts = [""] + [p["id"] for p in ps]

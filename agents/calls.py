@@ -7,7 +7,7 @@ import re
 
 import anthropic
 
-from data import ROOT
+from engine import ROOT
 
 MODEL = "claude-opus-5-5"
 WEB_SEARCH = {"type": "web_search_20260209", "name": "web_search", "max_uses": 4}    # Anthropic's server-side search
