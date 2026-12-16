@@ -41,9 +41,11 @@ how flexible it is.
 ### Part 2 · Getting the data: fetchers, uploads, research
 
 Each input can arrive four ways, and the app remembers which one, shown as a small coloured label next to it:
-- **Fetched** by plain code from a fixed public source: zone load (EIA-930, 83 zones), 51 years of hourly temperature.
-  No AI here, because a fixed source doesn't need judgment.
-- **Uploaded**: your own zone load, or home device data (this is where a partner like Bidgely plugs in).
+- **Fetched** by plain code from a fixed public source: zone load from an EIA-930 file saved in the repo (83 zones,
+  2022–2025, not a live pull), and 51 years of hourly temperature pulled live from Open-Meteo. No AI here, because a
+  fixed source doesn't need judgment.
+- **Uploaded**: your own zone load, or home device data (this is where a partner like Bidgely plugs in; today it's
+  tested only with a simulated sample file, and no live feed is connected).
 - **Researched**: the research agent searches the web for figures no fixed source has, like a utility's limit or a
   zone's residential share. It returns findings with links, and suggests a value only when a source supports it.
   Nothing is saved until you click.
@@ -87,7 +89,7 @@ it *knows how to do*: a short written procedure it reads when relevant (`agents/
 **Evals:**
 - An **independent recheck** recalculates the headline numbers a second, plain way after every change. It runs
   out of sight.
-- `agents/evals.py` holds 31 offline checks and 8 live questions. The offline checks cover: the rules hold every hour; levers
+- `agents/evals.py` holds 31 offline checks and 8 live questions, run by hand before a push (not automatic yet). The offline checks cover: the rules hold every hour; levers
   move the right way; NPV matches a hand calculation; device names map correctly; memory survives a round trip; and the
   agent loop recovers from errors. The live questions cover: the right tool for each kind of question, no verdicts, and
   every number traced.
@@ -140,7 +142,7 @@ app.py            starts the app
 screens/          what you see: one file per page, the data cards, shared pieces
 agents/           the AI: analyst (the chatbot), tools, skills, research, lessons, recheck, evals, prompts
 engine/           the machinery: dictionary, fetchers, projects, calculate, database (the code)
-data/database/    the database itself (local.db on your computer; Postgres online)
+data/database/    the database itself (local.db; Postgres online once DATABASE_URL is set, not yet)
 data/reference/   public datasets the app starts from
 data/samples/     files to try uploading
 ```

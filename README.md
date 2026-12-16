@@ -26,7 +26,59 @@ you can talk to. It shows the numbers and their sources; the developer decides.
 
 ---
 
-## How it works, in one picture
+## What's built today
+
+Three parts: the data, the agents that work on it, and the screens you use. Dashed boxes aren't built or connected yet.
+
+```mermaid
+flowchart TB
+    subgraph D["1 · Data"]
+        direction LR
+        EIA["Zone load<br/>EIA-930 file in the repo, 2022–2025"]
+        WX["Weather<br/>pulled live, 1975–2025"]
+        HOME["Home devices<br/>modeled"]
+        BID["Bidgely feed<br/>not connected"]
+        TAB["Hourly table<br/>2025 metered + 50 years fitted"]
+        PRICE["Grid price<br/>modeled from load"]
+        UP["Your uploads<br/>load, homes, price"]
+    end
+    subgraph A["2 · Agents"]
+        direction LR
+        ORCH["Analyst<br/>Claude + 13 tools"]
+        RES["Research agent<br/>live web search"]
+        FET["Fetchers<br/>plain code"]
+        GR["Guardrails<br/>propose · apply · undo"]
+        NUM["Number check<br/>every answer"]
+        RC["Recheck<br/>after every change"]
+        EV["Evals<br/>run by hand"]
+        MEM["Memory<br/>SQLite, resets online"]
+        LES["Lessons agent<br/>on a button"]
+        PG["Lasting database<br/>not connected"]
+    end
+    subgraph U["3 · Screens, live on Streamlit"]
+        direction LR
+        PJ["Projects"]
+        PV["A project<br/>four tabs"]
+        PAN["Analyst panel"]
+        CHK["Behind the scenes<br/>logs, lessons"]
+    end
+    D -- tools read it --> A
+    A -- fetch, upload, apply --> D
+    A -- answers, proposals --> U
+    U -- questions, Apply --> A
+    classDef notyet stroke-dasharray: 5 5
+    class BID,PG notyet
+```
+
+| | Real and working | Real, but narrower than it sounds | Modeled or not connected |
+|---|---|---|---|
+| **Data** | Weather, pulled live from Open-Meteo (1975–2025) | Zone load is real EIA-930, read from a file saved in the repo (83 zones, 2022–2025), not pulled live. Only 2025 is metered load; the other 50 years are rebuilt from weather | Home devices and flexible shares (modeled); grid price (modeled unless uploaded); site load (flat 200 MW unless uploaded); Bidgely (an upload slot, tested only with a simulated sample file) |
+| **Agents** | The analyst and its 13 tools; the research agent; propose → apply → undo; the number check; the recheck after every change | Fetchers are plain code, not AI. The lessons agent runs when you click its button. The evals run when I run them, not on every push | A lasting online database: the code supports Postgres, but none is connected, so the public app forgets projects and chats when it restarts |
+| **Screens** | Projects, a project (four tabs), the analyst panel, Behind the scenes, CSV downloads | | |
+
+---
+
+## How the pieces talk
 
 ```mermaid
 flowchart LR
@@ -75,8 +127,9 @@ Three rules hold it together:
    answer must appear in a tool's output, or the answer is sent back once.
 2. **The AI proposes, a person applies.** The analyst and the research agent can suggest any change; nothing is saved
    until you click Apply.
-3. **Everything is remembered.** Projects, files, chats, feedback, logs and lessons live in one database, and every
-   change can be undone.
+3. **Everything is kept in one database.** Projects, files, chats, feedback, logs and lessons, and every change can
+   be undone. On your computer that database lasts. The public app isn't connected to a lasting database yet, so it
+   starts fresh after a restart.
 
 The [detailed guide](docs/HOW_IT_WORKS.md) has the step-by-step flows (opening a project, asking a question, a change
 from proposal to undo, research, learning), the database, and a file-by-file walkthrough of the code.
@@ -108,7 +161,8 @@ from proposal to undo, research, learning), the database, and a file-by-file wal
 | **Every number traced** | Each number in an answer must come from a tool, or the answer goes back once |
 | **Places checked** | City lookups are US-only and shown before anything is fetched; a project whose load doesn't follow its weather gets a warning |
 | **Bounded** | No running code; at most 14 steps per question; limited web searches; a question cap per visitor online |
-| **Tested** | A second calculation rechecks the numbers after every change; 31 offline checks and 8 live questions run on every code change |
+| **Rechecked** | A second calculation rechecks the numbers after every change, automatically |
+| **Tested** | 31 offline checks and 8 live questions in `agents/evals.py`. They run when started by hand (`python -m agents.evals`), not automatically on each push |
 
 ---
 
@@ -133,8 +187,9 @@ All 51 years run at once in about a fifth of a second, so every change reruns ev
 
 | | Value | Source |
 |---|---|---|
-| Zone load | Hourly, 2022–2025, 83 zones | Real: EIA-930 |
-| Temperature | Hourly, 1975–2025 | Real: ERA5 reanalysis (Open-Meteo) |
+| Zone load | Hourly, 2022–2025, 83 zones | Real: EIA-930, saved in the repo (not pulled live) |
+| Temperature | Hourly, 1975–2025 | Real: ERA5 reanalysis, pulled live from Open-Meteo and cached |
+| Grid price · site load | Modeled from zone load · flat 200 MW | Modeled, unless you upload your own |
 | Limit | Latest-year peak − 350 MW (Pepco: 5,763 MW) | The case |
 | Site, wait, homes, backup, pausing | 200 MW flat · 4 years · ≤ 4 h/day at $150/MWh, best hour 70 MW · $250/MWh · $600/MWh | The case |
 | $600 pausing cost | Margin **after** paying for power, so also what each MWh run earns; the power bill is context only | Assumed |
@@ -155,17 +210,20 @@ cp .env.example .env                       # add ANTHROPIC_API_KEY; optional DAT
 .venv/bin/python -m agents.evals           # EVALS=offline for no API calls
 ```
 
-**The database:** on your computer it's one file, `data/database/local.db`. Online, set `DATABASE_URL` to any Postgres
-(Neon's free tier works) so projects and chats survive restarts. More in [`data/database/`](data/database/).
+**The database:** on your computer it's one file, `data/database/local.db`, and it lasts. The public app has no
+lasting database yet, so it starts fresh after a restart. Setting `DATABASE_URL` to any Postgres (Neon's free tier
+works) fixes that with no code change. More in [`data/database/`](data/database/).
 
 ---
 
 ## What I'd build next
 
-1. **Real home flexibility:** measured enrollment and turn-down by device from a live program. The upload slot and
-   device matching already accept it.
-2. **The utility's real terms:** limits by season or hour, notice periods, caps on how often the site can be cut.
-3. **Hourly zone prices,** to value each cut hour and to price backup off gas.
-4. **Day-ahead forecast error,** so homes are called on a forecast rather than with hindsight.
-5. **Scheduled refresh:** fetchers monthly and the lessons agent weekly, with a person approving.
-6. **Teams:** shared projects, comments on numbers, an exportable project page.
+1. **Real home flexibility:** measured enrollment and turn-down by device from a live program such as Bidgely's. The
+   upload slot and device matching already accept it; there's no feed yet.
+2. **The basics that aren't connected yet:** a lasting online database (Neon), a live zone-load pull instead of the
+   saved file, and the evals running on every push.
+3. **The utility's real terms:** limits by season or hour, notice periods, caps on how often the site can be cut.
+4. **Hourly zone prices,** to value each cut hour and to price backup off gas.
+5. **Day-ahead forecast error,** so homes are called on a forecast rather than with hindsight.
+6. **Scheduled refresh:** fetchers monthly and the lessons agent weekly, with a person approving.
+7. **Teams:** shared projects, comments on numbers, an exportable project page.

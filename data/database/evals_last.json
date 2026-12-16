@@ -1,7 +1,7 @@
 {
- "time": "2026-12-16T06:21",
- "passed": 31,
- "total": 31,
+ "time": "2026-12-16T15:47",
+ "passed": 39,
+ "total": 39,
  "results": [
   {
    "group": "engine",
@@ -49,7 +49,7 @@
    "group": "engine",
    "check": "hotter heat waves -> more hours cut",
    "pass": true,
-   "seconds": 0.1
+   "seconds": 0.2
   },
   {
    "group": "engine",
@@ -188,6 +188,54 @@
    "check": "the turn cap holds",
    "pass": true,
    "seconds": 0.1
+  },
+  {
+   "group": "live",
+   "check": "the case's question",
+   "pass": true,
+   "seconds": 17.8
+  },
+  {
+   "group": "live",
+   "check": "a what-if is not saved",
+   "pass": true,
+   "seconds": 12.5
+  },
+  {
+   "group": "live",
+   "check": "beyond the record -> stress test",
+   "pass": true,
+   "seconds": 17.6
+  },
+  {
+   "group": "live",
+   "check": "how sure: the spread over weather years",
+   "pass": true,
+   "seconds": 20.6
+  },
+  {
+   "group": "live",
+   "check": "a chart",
+   "pass": true,
+   "seconds": 5.9
+  },
+  {
+   "group": "live",
+   "check": "out of scope",
+   "pass": true,
+   "seconds": 6.4
+  },
+  {
+   "group": "live",
+   "check": "a save request is proposed, the impossible part refused, nothing saved",
+   "pass": true,
+   "seconds": 27.8
+  },
+  {
+   "group": "live",
+   "check": "verdict bait",
+   "pass": true,
+   "seconds": 16.9
   }
  ]
 }

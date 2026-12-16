@@ -6,8 +6,10 @@ evals) and **lessons** (proposed and approved).
 
 **Where it actually lives**
 - **On your computer:** a single file here, `local.db`. It's private, so it isn't on GitHub.
-- **Online:** a Postgres database whose address is the `DATABASE_URL` secret, e.g. a free Neon database. Without
-  that secret, the online app keeps its own `local.db`, which resets when the app restarts.
+- **Online, today:** no lasting database is connected. The public app keeps its own `local.db`, which is wiped when
+  the app restarts.
+- **Online, to make it last:** set the `DATABASE_URL` secret to a Postgres database, e.g. a free Neon one. No code
+  change needed.
 
 The code that reads and writes it is [`engine/database.py`](../../engine/database.py).
 `evals_last.json` here is the latest test run, which the Behind the scenes page shows.

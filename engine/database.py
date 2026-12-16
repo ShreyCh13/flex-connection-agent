@@ -8,7 +8,7 @@ database.py - the memory: one database for everything that should outlast a visi
   logs       what the fetchers, the research agent, the checks and the evals did
   lessons    lessons drawn from feedback and logs; approved ones go into the analyst's instructions
 
-Online it is Postgres (DATABASE_URL, e.g. Supabase); without one it is a SQLite file, so the same code runs anywhere.
+With DATABASE_URL set it is Postgres (e.g. Neon); without one it is a SQLite file, so the same code runs anywhere.
 """
 import io
 import json

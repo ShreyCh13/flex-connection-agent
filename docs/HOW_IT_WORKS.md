@@ -62,8 +62,9 @@ flowchart LR
    an answer must appear in a tool's output, or the answer is sent back once.
 2. **The AI proposes, a person applies.** The analyst and the research agent can suggest any change, but it waits
    as a card until you click Apply (after editing it, if you like).
-3. **Everything is remembered.** Projects, their files, every chat, thumbs up and down, every log and every lesson
-   live in one database. Every change keeps the project as it was, so it can be undone.
+3. **Everything is kept in one database.** Projects, their files, every chat, thumbs up and down, every log and every
+   lesson. Every change keeps the project as it was, so it can be undone. On your computer the database lasts; the
+   public app isn't connected to a lasting one yet, so it starts fresh after a restart.
 
 ---
 
@@ -127,8 +128,9 @@ erDiagram
     }
 ```
 
-On your computer the database is one file, `data/database/local.db`. Online it's Postgres, set by the
-`DATABASE_URL` secret. The same code (`engine/database.py`) works with both.
+On your computer the database is one file, `data/database/local.db`. The code (`engine/database.py`) also works with
+Postgres, set by the `DATABASE_URL` secret, but the public app has none yet: it keeps its own `local.db`, which is
+wiped when the app restarts. A free Neon database would fix that with no code change.
 
 ---
 
@@ -209,7 +211,7 @@ sequenceDiagram
     Fetch-->>New: "Ashburn, Virginia (39.04, -77.49)"
     You->>New: Create project
     New->>Proj: create()
-    Proj->>Fetch: zone load (EIA-930), 51 years of weather
+    Proj->>Fetch: zone load (saved EIA-930 file), 51 years of weather (live)
     Proj-->>New: project saved, the case's values for the rest
     New->>Check: recheck()
     New-->>You: step 2: the data cards
@@ -299,7 +301,7 @@ flowchart LR
     YOU -- approved --> PROMPT["Added to the analyst's<br/>instructions on every run"]
     CHANGE["Any change to a project"] --> RC["Recheck: a second,<br/>plain calculation"]
     RC -- agrees or not --> LOGS
-    CODE["Any change to the code"] --> EV["Evals: 31 checks<br/>+ 8 live questions"]
+    CODE["Run by hand<br/>before a push"] --> EV["Evals: 31 checks<br/>+ 8 live questions"]
     EV --> LOGS
 ```
 
@@ -385,5 +387,5 @@ flowchart LR
 | **Flexible share** | The part of a device's load enrolled homes can turn down, from 0 to 1 |
 | **Proposal** | A change the AI suggests; it waits for a person to apply, edit or discard it |
 | **Recheck** | A second calculation of the headline numbers, done a different way, after every change |
-| **Evals** | Tests run on every code change, so a fixed mistake stays fixed |
+| **Evals** | Tests, run by hand before a push (not automatic yet), so a fixed mistake stays fixed |
 | **Lesson** | An instruction for the analyst, proposed from feedback and failures, approved by a person |
