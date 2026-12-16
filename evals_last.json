@@ -1,5 +1,5 @@
 {
- "time": "2026-12-16T04:25",
+ "time": "2026-12-16T04:27",
  "passed": 26,
  "total": 26,
  "results": [
@@ -115,7 +115,7 @@
    "group": "memory",
    "check": "a saved input changes the numbers",
    "pass": true,
-   "seconds": 0.0
+   "seconds": 0.1
   },
   {
    "group": "memory",

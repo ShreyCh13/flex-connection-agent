@@ -7,6 +7,7 @@ import pandas as pd
 from . import DATA, schema, sources, store
 
 CASE = "the case"
+CASE_INPUTS = ("dc_mw", "headroom_mw", "wait_years", "home_cap_mw", "home_hours", "home_cost", "backup_cost", "pause_cost")
 
 
 def create(name, place, zone=None, dc_mw=200, load=None, notes=""):
@@ -21,9 +22,7 @@ def create(name, place, zone=None, dc_mw=200, load=None, notes=""):
                    note="EIA-930 hourly demand" if zone else "uploaded by the user")
     store.put_file(pid, "temperature", sources.temperature(g["lat"], g["lon"], pid), how="fetched",
                    note="ERA5 reanalysis via Open-Meteo, 1975-2025")
-    p["sources"].update({k: {"how": "case", "note": CASE} for k in
-                         ("dc_mw", "headroom_mw", "wait_years", "home_cap_mw", "home_hours", "home_cost", "backup_cost",
-                          "pause_cost")})
+    p["sources"].update({k: {"how": "case", "note": CASE} for k in CASE_INPUTS})
     if dc_mw != schema.DEFAULTS["dc_mw"]:
         p["sources"]["dc_mw"] = {"how": "entered", "note": "entered at setup"}
     if notes:
@@ -38,6 +37,15 @@ def set_inputs(pid, changes, how="entered", note=""):
             raise KeyError(f"unknown input '{k}'. Inputs: {', '.join(schema.INPUTS)}")
         p["inputs"][k] = None if v in ("", None) else float(v)
         p["sources"][k] = {"how": how, "note": note}
+    return store.save_project(p)
+
+
+def reset_inputs(pid, keys):
+    """Back to the default (the case's value where it has one)."""
+    p = store.project(pid)
+    for k in keys:
+        p["inputs"].pop(k, None)
+        p["sources"][k] = {"how": "case" if k in CASE_INPUTS else "assumed", "note": CASE if k in CASE_INPUTS else "default"}
     return store.save_project(p)
 
 

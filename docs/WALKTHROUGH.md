@@ -74,7 +74,7 @@ least that bad.
 
 | Agent | Its job | How it's kept honest |
 |---|---|---|
-| **Analyst** | Answers questions, sets up projects, runs what-ifs and stress tests, draws charts. 15 tools | Every number it writes must appear in a tool's output; if not, the answer goes back once. No verdicts |
+| **Analyst** | Answers questions, sets up projects, runs what-ifs and stress tests, draws charts. 16 tools | Every number it writes must appear in a tool's output; if not, the answer goes back once. No verdicts |
 | **Research** | Finds figures with sources | Suggests a value only with a source; you approve |
 | **Lessons** | Reads thumbs-down answers, comments, failed checks and errors; proposes lessons | You approve each lesson; approved ones join the analyst's instructions |
 
@@ -87,7 +87,7 @@ it *knows how to do*: a short written procedure it reads when relevant (`skills/
 **Evals:**
 - An **independent recheck** recalculates the headline numbers a second, plain way after every change. It runs
   out of sight.
-- `evals.py` holds 25 offline checks and 7 live questions. The offline checks cover: the rules hold every hour; levers
+- `evals.py` holds 26 offline checks and 7 live questions. The offline checks cover: the rules hold every hour; levers
   move the right way; NPV matches a hand calculation; device names map correctly; memory survives a round trip; and the
   agent loop recovers from errors. The live questions cover: the right tool for each kind of question, no verdicts, and
   every number traced.
@@ -141,7 +141,7 @@ flexconnect/sources.py  fetchers and the upload reader
 flexconnect/projects.py making and changing projects
 flexconnect/engine.py   weather fit, 51 weather years, the rules, numbers, NPV, stress
 flexconnect/recheck.py  the independent second calculation
-flexconnect/tools.py    the analyst's 15 tools
+flexconnect/tools.py    the analyst's 16 tools
 flexconnect/agent.py    analyst, research and lessons agents
 flexconnect/store.py    the memory (database)
 flexconnect/ui.py       shared screen pieces: metrics with "?", charts, inputs, chat

@@ -2,7 +2,7 @@
 tools.py - everything the analyst can do, each defined once (group, what it's for, inputs, code). The list Claude
 sees is built from these definitions.
 
-  projects  list_projects · project_info · create_project · set_inputs · set_devices · add_note
+  projects  list_projects · project_info · create_project · set_inputs · reset_inputs · set_devices · add_note
   data      fetch · research · map_columns · query
   engine    answer · compare · stress_test
   show      chart
@@ -98,6 +98,14 @@ def set_inputs(s, project_id, changes, source="told in chat"):
     s.ui.append({"changed": project_id})
     recheck.recheck(project_id)
     return {"saved": changes, "before": before, "after": engine.headline(project_id)}
+
+
+@tool("projects", "Put inputs back to their defaults (the case's value where it has one).", ["project_id", "inputs"],
+      project_id=PID, inputs={"type": "array", "items": {"type": "string"}})
+def reset_inputs(s, project_id, inputs):
+    projects.reset_inputs(project_id, inputs)
+    s.ui.append({"changed": project_id})
+    return {"reset": inputs, "now": engine.headline(project_id)}
 
 
 @tool("projects", "SAVE flexible shares (0 to 1) for home devices, e.g. {\"cooling\": 0.4}.", ["project_id", "shares"],

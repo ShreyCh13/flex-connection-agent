@@ -172,6 +172,13 @@ def inputs_panel(pid, key="in"):
                 recheck.recheck(pid)
             st.rerun()
 
+    c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
+    back = c1.multiselect("Put inputs back to their defaults", [k for k in p["inputs"] if k in schema.INPUTS],
+                          format_func=lambda k: schema.INPUTS[k][0], key=f"{key}_reset")
+    if c2.button("Reset", key=f"{key}_resetb", disabled=not back):
+        projects.reset_inputs(pid, back)
+        st.rerun()
+
     st.markdown("**Research an input**")
     opts = [k for k, v in schema.INPUTS.items() if "research" in v[4]]
     c1, c2 = st.columns([2, 3], vertical_alignment="bottom")

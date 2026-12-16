@@ -30,7 +30,8 @@ SHAPE = {"water": [.6, .5, .5, .5, .6, .9, 1.5, 1.9, 1.7, 1.3, 1.0, .9, .8, .8, 
 
 
 def inputs(p, changes=None):
-    a = {**schema.DEFAULTS, **p.get("inputs", {}), **(changes or {})}
+    given = {**p.get("inputs", {}), **(changes or {})}           # a blank input means its default
+    a = {**schema.DEFAULTS, **{k: v for k, v in given.items() if v not in (None, "") or schema.DEFAULTS.get(k) is None}}
     return {k: (float(v) if isinstance(v, (int, float)) and k in schema.INPUTS else v) for k, v in a.items()}
 
 

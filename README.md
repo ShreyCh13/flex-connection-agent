@@ -19,7 +19,7 @@ stress tests. It never gives a verdict: the developer decides.
  zone load · temperature · weather event        ◄── fetchers (EIA-930, Open-Meteo)  projects + notes
  homes' share · home load by device (0-1 flex)  ◄── uploads (Bijli's slot)          files (series)
  site load · limit · what homes can turn down   ◄── research agent (web search)     chats
- grid / homes' room / backup / paused           ──► analyst agent (15 tools)        feedback
+ grid / homes' room / backup / paused           ──► analyst agent (16 tools)        feedback
  costs · grid price                             ──► lessons agent (learning loop)   logs · lessons
                                                     independent recheck + evals
 ```
@@ -29,7 +29,7 @@ stress tests. It never gives a verdict: the developer decides.
 | Semantic layer | `flexconnect/schema.py` | Every input, column, home device and headline number defined once, with its "?" text. Device names from uploads (e.g. `HVAC_Cooling_kW`) map to known devices |
 | Data | `sources.py`, `projects.py` | Fetchers, upload reader, project setup. Every input records where it came from: the case, fetched, uploaded, researched, entered, assumed |
 | Engine | `engine.py` | Inputs → the hourly table for all 51 weather years at once (under a second) → typical / 1-in-10 bad / worst, NPV, stress tests |
-| Checks | `recheck.py`, `evals.py` | A second, plain calculation after every change; 25 offline checks + 7 live questions |
+| Checks | `recheck.py`, `evals.py` | A second, plain calculation after every change; 26 offline checks + 7 live questions |
 | Agents | `agent.py`, `tools.py`, `skills/` | Analyst (tool loop + number check), research, lessons |
 | Memory | `store.py` | Postgres online (`DATABASE_URL`), SQLite locally |
 | Screens | `app.py`, `views/`, `ui.py` | Projects · Project (Answer / Weather and risk / Data and setup) · New project · Ask · Behind the scenes. The analyst also pops up on every page |
@@ -62,7 +62,7 @@ paused, always adding up to the site) · grid price · costs (homes, backup, pau
 |---|---|---|
 | projects | `list_projects` · `project_info` | Every project with headline numbers; one project's inputs and their sources, devices, notes, columns |
 | | `create_project` | Place → coordinates, zone load (EIA-930), 51 years of temperature; the case's inputs |
-| | `set_inputs` · `set_devices` · `add_note` | Save a fact the user states or a researched value they accept; flexible shares; notes |
+| | `set_inputs` · `reset_inputs` · `set_devices` · `add_note` | Save a fact the user states or a researched value they accept; back to defaults; flexible shares; notes |
 | data | `fetch` | The fetchers: zones, places, zone load (plain code, no AI) |
 | | `research` | The research agent: web search for figures no fixed source has, returned with sources; nothing saved until the user agrees |
 | | `map_columns` | The semantic layer for home device names |

@@ -99,8 +99,10 @@ def saved_inputs_take_effect():
     before = engine.run(PID)["limit"]
     projects.set_inputs(PID, {"limit_mw": 5650}, "entered", "eval")
     after = engine.run(PID)["limit"]
-    projects.set_inputs(PID, {"limit_mw": None}, "assumed", "default")
-    return after == 5650 and engine.run(PID)["limit"] == before
+    projects.set_inputs(PID, {"limit_mw": None, "headroom_mw": None}, "assumed", "blank")   # blanks fall back to defaults
+    blank = engine.run(PID)["limit"]
+    projects.reset_inputs(PID, ["limit_mw", "headroom_mw"])
+    return after == 5650 and blank == before and engine.run(PID)["limit"] == before
 
 
 MEMORY = [
