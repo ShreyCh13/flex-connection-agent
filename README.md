@@ -88,7 +88,7 @@ checks, logs and lessons.
 
 Temperature → zone load (a fit by hour of day) → home load by device → what homes can turn down → cuts → cost.
 - **Spread:** replaying each of 51 real weather years on today's grid gives 51 possible years. "Typical" is the
-  middle one, shown with the 1-in-10 bad and the worst. A worst-first view reads as odds.
+  middle one, shown with the 1-in-10 bad and the worst.
 - **Weather events:** heat waves and cold snaps are labelled. About half of Pepco's cut hours fall inside them.
 - **Stress tests:** worse than anything on record, such as hotter or longer heat waves, more load growth or a lower
   limit.

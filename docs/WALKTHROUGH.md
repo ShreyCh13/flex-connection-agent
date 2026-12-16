@@ -67,8 +67,8 @@ All 51 years run at once in about a fifth of a second, so every change reruns ev
 
 **How the weather pieces connect:** temperature drives the load → the 51 years give the *spread* (how much the answer
 depends on the weather) → *weather events* show that about half the cut hours fall inside heat waves → *stress tests*
-push past the record. The "worst first" view of the spread reads as a chance: at 10%, one weather year in ten is at
-least that bad.
+push past the record. On screen these are three plain questions: how much does the weather change the answer, what
+makes a bad year bad, and what if it gets worse than anything on record.
 
 ### Part 4 · The agents
 
@@ -98,9 +98,10 @@ it *knows how to do*: a short written procedure it reads when relevant (`agents/
 |---|---|
 | **Projects** | A card per project: hours cut, cost per year, NPV vs waiting (typical, with the range under each), and a strip of hours cut for each of the 51 weather years |
 | **Project · Answer** | Pick a weather year. Six numbers with "?". One sentence on when cuts fall and how they're covered. Any day, hour by hour: the zone against the limit, and where the site's 200 MW came from. A month × hour map of when cuts happen |
-| **Project · Weather and risk** | All 51 years (by year or worst first), weather events, and the stress test sliders with before and after |
+| **Project · Weather and risk** | Three questions. 1: a typical year, a bad year (1 in 10) and the worst on record, with one chart of 51 years from mildest to worst. 2: what makes a bad year bad (heat waves; each year a dot). 3: what if it gets worse, with preset scenarios as buttons and custom sliders under "My own" |
 | **Project · Data and setup** | One card per column of the hourly table: zone load and limit, temperature and weather events, homes by device (with flexible shares), site load, grid price. Each shows where its data came from and the series itself, with Fetch (another zone or place), Upload (what the file needs, a preview, then use it) and Research. The analyst is pinned beside the cards. The case's single numbers are folded away |
-| **New project** | Name, city, size, zone (or upload your own load) → created in seconds; then fill in what you know |
+| **Project · Output** | Results for each of 51 weather years, and the full hourly table, as CSV: one year, or all 51 in a zip |
+| **New project** | Name, city, size, zone (or upload your own load) → created in seconds; then the same data cards to check or swap |
 | **Ask** | The analyst full-page; it also pops up from every page with the "Ask the analyst" button |
 | **Behind the scenes** | Recheck results, evals, feedback, every agent run with its tool calls, fetch and research logs, lessons to approve |
 
@@ -110,13 +111,13 @@ it *knows how to do*: a short written procedure it reads when relevant (`agents/
    "the answer depends on the weather, so we never show one number."
 2. **Project → Answer (90 s).** Typical year: 39 hours cut, homes cover about a quarter, backup the rest, $1.16M a
    year. Pick the worst day: show the zone crossing the limit and the four colours of where the 200 MW came from.
-3. **Weather and risk (90 s).** Worst first: "at 10%, one year in ten is at least this bad." Weather events: about half
-   the cut hours are in heat waves. Move the stress sliders: heat waves 4°F hotter.
+3. **Weather and risk (90 s).** "A typical year 39 hours, a bad year 89, the worst on record 132." Heat waves: about
+   half the cut hours fall inside them. Click "Heat waves 3°F hotter" and watch all three move.
 4. **Ask the analyst (90 s).** From the pop-up: "What if the home program were twice as big?" Open "How it got there"
    to show the tool calls. Then "Our utility says the limit is 5,600 MW, save that" and watch the page update.
 5. **New project (60 s).** Ashburn, Dominion zone: created in seconds. Research the residential share and show that it
    cites sources and refuses to guess.
-6. **Behind the scenes (30 s).** The recheck agrees; 25 checks pass; a thumbs-down becomes a proposed lesson.
+6. **Behind the scenes (30 s).** The recheck agrees; 28 checks pass; a thumbs-down becomes a proposed lesson.
 
 ## 5. Likely questions
 
