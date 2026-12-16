@@ -2,7 +2,7 @@
 tools.py - everything the analyst can do, each defined once (group, what it's for, inputs, code). The list Claude
 sees is built from these definitions.
 
-  projects  list_projects · project_info · create_project · set_inputs · reset_inputs · set_devices · change_data · add_note
+  projects  list_projects · project_info · create_project · propose_change (a person applies it)
   data      fetch · research · map_columns · query
   engine    answer · compare · stress_test
   show      chart
@@ -93,56 +93,22 @@ def create_project(s, name, place, zone, site_mw=200, notes=""):
     return {"created": p["id"], "name": p["name"], "headline": calculate.headline(p["id"])}
 
 
-@tool("projects", "SAVE new input values to a project (a fact the user states, or a researched figure they accept). "
-      "For a hypothetical, use compare instead.", ["project_id", "changes"], project_id=PID, changes=CHANGES,
-      source={"type": "string", "description": "where the value came from, in a few words"})
-def set_inputs(s, project_id, changes, source="told in chat"):
-    before = calculate.headline(project_id)
-    projects.set_inputs(project_id, changes, "research" if "http" in source else "entered", source)
-    s.ui.append({"changed": project_id})
-    recheck.recheck(project_id)
-    return {"saved": changes, "before": before, "after": calculate.headline(project_id)}
-
-
-@tool("projects", "Put inputs back to their defaults (the case's value where it has one).", ["project_id", "inputs"],
-      project_id=PID, inputs={"type": "array", "items": {"type": "string"}})
-def reset_inputs(s, project_id, inputs):
-    projects.reset_inputs(project_id, inputs)
-    s.ui.append({"changed": project_id})
-    return {"reset": inputs, "now": calculate.headline(project_id)}
-
-
-@tool("projects", "SAVE flexible shares (0 to 1) for home devices, e.g. {\"cooling\": 0.4}.", ["project_id", "shares"],
-      project_id=PID, shares=O)
-def set_devices(s, project_id, shares):
-    before = calculate.headline(project_id)
-    projects.set_devices(project_id, shares)
-    s.ui.append({"changed": project_id})
-    return {"saved": shares, "before": before, "after": calculate.headline(project_id)}
-
-
-@tool("projects", "Swap a project's data: zone='<EIA-930 code>' fetches that zone's load; place='<city>' fetches 51 "
-      "years of weather there; back_to_model=['site_load'|'grid_price'|'homes'] drops an upload for the modeled series.",
-      ["project_id"], project_id=PID, zone=S, place=S, back_to_model={"type": "array", "items": {"type": "string"}})
-def change_data(s, project_id, zone=None, place=None, back_to_model=()):
-    before = calculate.headline(project_id)
-    if zone:
-        projects.fetch_zone(project_id, zone)
-    if place:
-        projects.fetch_weather(project_id, place)
-    for name in back_to_model:
-        projects.drop_series(project_id, name)
-    s.ui.append({"changed": project_id})
-    recheck.recheck(project_id)
-    return {"before": before, "after": calculate.headline(project_id)}
-
-
-@tool("projects", "Add a note to a project (the user's context, a decision, a source).", ["project_id", "text"],
-      project_id=PID, text=S)
-def add_note(s, project_id, text):
-    projects.add_note(project_id, text)
-    s.ui.append({"changed": project_id})
-    return {"noted": text}
+@tool("projects", "PROPOSE a change to a project. Nothing is saved: the person sees a card under your answer and "
+      "applies it (maybe after editing), or discards it. kind='inputs' payload {input: value} (a fact the user states, "
+      "or a researched figure, with its source); 'reset' payload [inputs] (back to the case); 'devices' payload "
+      "{device: share 0-1}; 'zone' payload {zone: EIA-930 code}; 'place' payload {place: 'City, State'} (US only); "
+      "'note' payload {text} (only what the user said); 'back_to_model' payload ['site_load'|'grid_price'|'homes']. "
+      "Values out of range are refused with the reason. For a hypothetical, use compare instead.",
+      ["project_id", "kind", "payload", "source"], project_id=PID,
+      kind={"type": "string", "enum": list(projects.KINDS)}, payload={"type": ["object", "array"]},
+      source={"type": "string", "description": "where it came from: 'told in chat', or a document or link"})
+def propose_change(s, project_id, kind, payload, source):
+    prop = projects.propose(project_id, kind, payload, source, by="analyst")
+    s.ui.append({"proposed": project_id})
+    out = {"proposed": projects.KINDS[kind], "payload": prop["payload"], "status": "waiting for the person to apply it"}
+    if kind == "inputs":                                   # what it would change, so the answer can say so
+        out["if_applied"] = {"before": calculate.headline(project_id), "after": calculate.headline(project_id, payload)}
+    return out
 
 
 # ---- data -----------------------------------------------------------------------------------------------------------
@@ -164,7 +130,7 @@ def fetch(s, kind, value=""):
 
 @tool("data", "The research agent: searches the web (and reads text the user pasted) for facts no fixed source has: "
       "a utility's limit or terms, a zone's residential share, a home program's size, prices. Returns findings with "
-      "sources and suggested input values. Nothing is saved: show the user, then set_inputs if they agree.",
+      "sources and suggested input values. Nothing is saved: show the user, and propose_change a value a source supports.",
       ["question"], question=S, context={"type": "string", "description": "pasted text or the project's situation"})
 def research(s, question, context=""):
     return research_agent(question, context, s.project_id)

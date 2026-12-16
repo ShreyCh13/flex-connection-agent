@@ -1,7 +1,7 @@
 {
- "time": "2026-12-16T05:29",
- "passed": 28,
- "total": 28,
+ "time": "2026-12-16T06:21",
+ "passed": 31,
+ "total": 31,
  "results": [
   {
    "group": "engine",
@@ -49,7 +49,7 @@
    "group": "engine",
    "check": "hotter heat waves -> more hours cut",
    "pass": true,
-   "seconds": 0.2
+   "seconds": 0.1
   },
   {
    "group": "engine",
@@ -113,9 +113,27 @@
   },
   {
    "group": "memory",
+   "check": "a proposal waits; an edit wins; the change is checked in use; undo puts it back",
+   "pass": true,
+   "seconds": 0.1
+  },
+  {
+   "group": "memory",
+   "check": "out-of-range values and a place outside the US are refused",
+   "pass": true,
+   "seconds": 0.6
+  },
+  {
+   "group": "memory",
+   "check": "undo restores an uploaded file",
+   "pass": true,
+   "seconds": 0.0
+  },
+  {
+   "group": "memory",
    "check": "an uploaded site shape and price are used; back to the model restores them",
    "pass": true,
-   "seconds": 0.2
+   "seconds": 0.4
   },
   {
    "group": "memory",
@@ -155,9 +173,9 @@
   },
   {
    "group": "loop",
-   "check": "saving an input reaches the page",
+   "check": "a change from the analyst waits as a proposal; nothing is saved",
    "pass": true,
-   "seconds": 0.1
+   "seconds": 0.2
   },
   {
    "group": "loop",

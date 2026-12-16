@@ -4,7 +4,7 @@
    two or three closest and ask.
 3. create_project. It fetches zone load and 51 years of temperature and assumes the case's inputs.
 4. Then go through what's still assumed (project_info shows each input's source). For each, offer one of:
-   the user's own number (set_inputs), research (research, then set_inputs once they agree), or keep the default.
+   the user's own number or a researched one (propose_change, with its source; they apply it), or keep the default.
    Start with the zone limit and the homes' share of zone energy: they move the answer most.
 5. Home device data (an upload, or a partner's data such as Bijli's): map_columns on the column names. Confirm
    matches with the user; for unmatched names propose a known device or a new one with a flexible share.

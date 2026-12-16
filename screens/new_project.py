@@ -19,7 +19,13 @@ if not new:
     st.markdown("#### 1 · Where and how big")
     c1, c2, c3 = st.columns([2, 2, 1])
     name = c1.text_input("Project name", placeholder="e.g. Ashburn campus, phase 2")
-    place = c2.text_input("Nearest city (for weather)", placeholder="e.g. Ashburn, Virginia")
+    place = c2.text_input("Nearest US city (for weather)", placeholder="e.g. Ashburn, Virginia")
+    if place:
+        try:
+            g = fetchers.geocode(place)
+            c2.caption(f"Found: **{g['place']}** ({g['lat']:.2f}, {g['lon']:.2f})")
+        except ValueError as e:
+            c2.error(str(e))
     mw = c3.number_input("Site size (MW)", 10, 2000, 200, 10)
     how = st.segmented_control("Zone load", ["Fetch from EIA-930", "Upload my own"], default="Fetch from EIA-930")
     load, zone = None, None

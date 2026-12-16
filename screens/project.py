@@ -29,6 +29,13 @@ other = st.sidebar.selectbox("Project", ids, index=ids.index(pid), format_func=l
 if other != pid:
     st.session_state.pid = other
     st.rerun()
+with st.sidebar:
+    widgets.delete_button(pid, "proj")
+widgets.weather_warning(r, p["place"])
+pending = len(p.get("pending", []))
+if pending:
+    st.info(f"**{pending} proposed change{'s' if pending > 1 else ''} waiting** for you to apply, edit or discard: "
+            "see Data and setup, or the analyst panel.", icon=":material/pending_actions:")
 
 answer, risk, setup, output = st.tabs(["Answer", "Weather and risk", "Data and setup", "Output"])
 
@@ -139,11 +146,6 @@ with setup:
         if note and st.button("Save note"):
             projects.add_note(pid, note)
             st.rerun()
-    with st.expander("Delete this project"):
-        if st.button("Delete for good", type="secondary"):
-            database.delete_project(pid)
-            st.session_state.pop("pid", None)
-            st.switch_page("screens/projects.py")
 
 # ---- Output ----------------------------------------------------------------------------------------------------------
 SUMMARY = {"weather_year": "Weather year", "pick": "Typical / bad / worst", "cut_hours": "Hours cut", "cut_days": "Days with cuts", "cut_mwh": "Energy cut (MWh)",

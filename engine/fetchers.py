@@ -49,9 +49,14 @@ def _get(url):
 
 
 def geocode(place):
-    res = _get("https://geocoding-api.open-meteo.com/v1/search?count=1&name=" + urllib.parse.quote(place)).get("results")
+    """A US place -> name, coordinates, time zone. US only: every EIA-930 zone is in the US, and a worldwide search
+    once turned an unclear name into a district of Kyiv. 'Ashburn, Virginia' -> searches 'Ashburn', prefers Virginia."""
+    name, _, state = place.partition(",")
+    res = _get("https://geocoding-api.open-meteo.com/v1/search?count=10&countryCode=US&name="
+               + urllib.parse.quote(name.strip())).get("results") or []
+    res = [r for r in res if state.strip().lower() in r.get("admin1", "").lower()] or res
     if not res:
-        raise ValueError(f"couldn't find '{place}'")
+        raise ValueError(f"couldn't find '{place}' in the US. Try 'City, State'")
     r = res[0]
     return {"place": f"{r['name']}, {r.get('admin1', r.get('country', ''))}", "lat": r["latitude"],
             "lon": r["longitude"], "tz": r.get("timezone", "UTC")}

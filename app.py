@@ -21,7 +21,8 @@ for name in ("engine", "engine.dictionary", "engine.database", "engine.fetchers"
         mod._loaded_at = time.time()
 
 from agents import calls  # noqa: E402
-from engine import database, projects# noqa: E402
+from engine import database, projects  # noqa: E402
+from screens import widgets  # noqa: E402
 
 st.set_page_config(page_title="Flexible connection analyst", page_icon=":material/bolt:", layout="wide")
 
@@ -45,7 +46,8 @@ def first_projects():
 
 first_projects()
 st.markdown("<style>[data-testid='stMetricValue']{font-size:1.6rem} [data-testid='stCaptionContainer']{color:#64748B}"
-            "[data-testid='stLayoutWrapper']:has(> .st-key-dock){position:sticky;top:3.5rem}"
+            "[data-testid='stLayoutWrapper']:has(> .st-key-dock),[data-testid='stLayoutWrapper']:has(> .st-key-side)"
+            "{position:sticky;top:3.5rem}"
             ".working{position:fixed;right:1.5rem;bottom:4.5rem;z-index:10000;background:#0F172A;color:#F8FAFC;"
             "padding:.6rem .9rem;border-radius:10px;font-size:.85rem;max-width:340px;box-shadow:0 6px 20px #0003}"
             ".working .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#2DD4BF;margin-right:6px;"
@@ -64,4 +66,11 @@ page = st.navigation([
 ])
 st.sidebar.caption(f"Memory: {database.kind()}" + ("" if st.session_state.has_key else
                                                     " · the analyst is off (no API key, or this visit's questions are used up)"))
-page.run()
+if st.session_state.get("panel") and page.title != "Ask":     # the analyst, docked on the right while open
+    main, side = st.columns([2.3, 1], gap="medium")
+    with main:
+        page.run()
+    with side, st.container(key="side", border=True):
+        widgets.side_panel()
+else:
+    page.run()

@@ -11,8 +11,8 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-from agents import analyst, tools
-from engine import calculate, database, dictionary
+from agents import analyst, recheck, tools
+from engine import calculate, database, dictionary, fetchers, projects
 
 PART_COLORS = {"grid_fits_mw": "#CBD5E1", "grid_homes_mw": "#0F766E", "backup_mw": "#F59E0B", "paused_mw": "#7C3AED"}
 INK, SOFT = "#334155", "#94A3B8"
@@ -54,7 +54,20 @@ def layout(fig, h=300, **kw):
 
 @st.cache_data(ttl=600, show_spinner=False)
 def card_data(pid, stamp):
-    return calculate.headline(pid), calculate.run(pid)["summary"][["weather_year", "cut_hours"]]
+    r = calculate.run(pid)
+    return calculate.headline(pid), r["summary"][["weather_year", "cut_hours"]], r["fit_r2"]
+
+
+FIT_FLOOR = 0.7     # below this, the zone's load barely follows the local weather: the city is probably wrong
+
+
+def weather_warning(r, place):
+    """The sense check: does this zone's load follow the weather we fetched for it?"""
+    if r["fit_r2"] < FIT_FLOOR:
+        st.warning(f"**The weather may be from the wrong place.** This zone's load follows the temperature in {place} "
+                   f"only {100 * r['fit_r2']:.0f}% (well-matched zones are 85-95%). The spread, heat waves and stress tests "
+                   "depend on it. Check the city under Data and setup → Temperature → Fetch for another place.",
+                   icon=":material/warning:")
 
 
 # ---- charts -----------------------------------------------------------------------------------------------------------
@@ -189,15 +202,113 @@ def working(what):
     st.session_state.done = (done, time.time())        # if the page redraws right away, app.py shows it again
 
 
+# ---- proposals: what the AI wants to change, waiting for Apply / Edit / Discard ---------------------------------------
+def _fmt(k, v):
+    return "back to the case" if v in (None, "") else f"{float(v):,.2f}".rstrip("0").rstrip(".") + f" {dictionary.INPUTS[k][1]}"
+
+
+def proposals(pids, key):
+    """One card per pending change, for these projects: what would change, from what to what, on whose evidence."""
+    for pid in pids:
+        p = database.project(pid)
+        for prop in p.get("pending", []):
+            k, pay, pk = prop["kind"], prop["payload"], f"{key}_{prop['id']}"
+            with st.container(border=True):
+                who = "The research agent" if prop["by"] == "research" else "The analyst"
+                st.markdown(f"**{projects.KINDS[k]}** · {p['name']}  \n<span style='color:#64748B;font-size:.85em'>"
+                            f"{who} proposed this · source: {prop['source'][:120]}</span>", unsafe_allow_html=True)
+                a, limit = calculate.inputs(p), calculate.run(pid)["limit"]
+                if k == "inputs":
+                    for name, v in pay.items():
+                        now = limit if name == "limit_mw" else a.get(name)
+                        st.markdown(f"- {dictionary.INPUTS[name][0]}: {_fmt(name, now)} → **{_fmt(name, v)}**")
+                elif k == "devices":
+                    for d, v in pay.items():
+                        st.markdown(f"- {dictionary.device_label(d)}: flexible share → **{float(v):.2f}**")
+                elif k == "place":
+                    f = pay.get("found", {})
+                    st.markdown(f"- Weather from **{f.get('place', pay['place'])}** ({f.get('lat', 0):.2f}, {f.get('lon', 0):.2f})"
+                                f" instead of {p['place']}")
+                elif k == "zone":
+                    st.markdown(f"- Zone: {p['zone_name']} → **{fetchers.zone_name(pay['zone'])}**")
+                elif k == "note":
+                    st.markdown(f"- “{pay['text']}”")
+                else:
+                    st.markdown("- " + ", ".join(str(x) for x in pay))
+                found = (prop.get("evidence") or {}).get("findings")
+                if found:
+                    with st.expander(f"The evidence · {len(found)} sources"):
+                        for f in found:
+                            st.markdown(f"- **{f.get('value') if f.get('value') is not None else 'no figure'} "
+                                        f"{f.get('unit', '') if f.get('value') is not None else ''}** · {f.get('what', '')} · "
+                                        f"[{f.get('source', 'source')}]({f.get('url', '')})")
+                edit = st.toggle("Edit before applying", key=f"{pk}_ed") if k in ("inputs", "devices", "note", "place") else False
+                new = pay
+                if edit and k in ("inputs", "devices"):
+                    new = {n: st.number_input(dictionary.INPUTS[n][0] if k == "inputs" else dictionary.device_label(n),
+                                              value=None if v in (None, "") else float(v), key=f"{pk}_{n}")
+                           for n, v in pay.items()}
+                elif edit and k == "note":
+                    new = {"text": st.text_area("Note", pay["text"], key=f"{pk}_t")}
+                elif edit and k == "place":
+                    new = {"place": st.text_input("City, State", pay["place"], key=f"{pk}_p")}
+                c1, c2 = st.columns(2)
+                if c1.button("Apply", type="primary", key=f"{pk}_ok", icon=":material/check:", width="stretch"):
+                    try:
+                        with working(f"Applying: {projects.KINDS[k].lower()}") as step:
+                            step("saving, rerunning 51 weather years and checking the change is in use")
+                            problems = projects.apply(pid, prop["id"], new)
+                            recheck.recheck(pid)
+                        st.session_state.applied = problems
+                        st.cache_data.clear()
+                        st.rerun()
+                    except (ValueError, KeyError) as e:
+                        st.error(str(e))
+                if c2.button("Discard", key=f"{pk}_no", icon=":material/close:", width="stretch"):
+                    projects.discard(pid, prop["id"])
+                    st.rerun()
+    for problem in st.session_state.pop("applied", None) or []:
+        st.error(f"Applied, but {problem}.")
+
+
+def history(pid, key):
+    """The last changes to a project, newest first, with Undo for the last one."""
+    h = database.project(pid).get("history", [])
+    if not h:
+        st.caption("No changes yet.")
+        return
+    for e in h[::-1][:8]:
+        st.caption(f"{e['time'][:16].replace('T', ' ')} · {e['what']}")
+    if st.button(f"Undo: {h[-1]['what']}", key=f"{key}_undo", icon=":material/undo:"):
+        with working("Undo") as step:
+            step(h[-1]["what"])
+            projects.undo(pid)
+            recheck.recheck(pid)
+        st.cache_data.clear()
+        st.rerun()
+
+
+def delete_button(pid, key):
+    """Delete a project, after an "are you sure"."""
+    with st.popover("Delete", icon=":material/delete:"):
+        st.markdown(f"Delete **{database.project(pid)['name']}** with its data, chats and history? This can't be undone.")
+        if st.button("Delete for good", type="primary", key=f"{key}_del"):
+            projects.delete(pid)
+            st.session_state.pop("pid", None)
+            st.cache_data.clear()
+            st.switch_page("screens/projects.py")
+
+
 # ---- chat -------------------------------------------------------------------------------------------------------------
-def chat(pid, key, height=None, in_dialog=False):
-    """The analyst. Messages are kept in the database per project ('' = general)."""
+def chat(pid, key, height=None):
+    """The analyst. Messages are kept in the database per project ('' = all projects)."""
     box = st.container(height=height, border=False) if height else st.container()
     with box:
         msgs = database.messages(pid)
         if not msgs:
-            st.caption("Ask anything: how often the site is cut, what if the limit is lower, set up a project in "
-                       "Phoenix, why a weather year is worse, what an assumption means.")
+            st.caption("Ask anything: how often the site is cut, what if the limit is lower, set up a project near "
+                       "Houston, why a weather year is worse, what an assumption means. Changes it suggests wait for "
+                       "you to apply them.")
         for i, m in enumerate(msgs):
             with st.chat_message(m["role"]):
                 st.markdown(m["content"])
@@ -217,6 +328,7 @@ def chat(pid, key, height=None, in_dialog=False):
                             database.add_feedback(m["id"], fb, note)
                             st.session_state[f"fbdone_{m['id']}"] = True
                             st.toast("Thanks, saved for the lessons loop.")
+        proposals([pid] if pid else [x["id"] for x in database.projects()], f"{key}_prop")
     q = st.chat_input("Ask the analyst", key=f"{key}_in", disabled=not st.session_state.get("has_key"))
     if q:
         st.session_state.asked = st.session_state.get("asked", 0) + 1
@@ -232,34 +344,42 @@ def chat(pid, key, height=None, in_dialog=False):
                 except Exception as e:
                     r = {"answer": f"Something went wrong: {type(e).__name__}: {e}", "steps": [], "seconds": 0}
         database.add_message(pid, "assistant", r["answer"] or "(no answer)", steps=r["steps"], seconds=r["seconds"],
-                          charts=[u["chart"] for u in session.ui if "chart" in u])
-        changed = any("changed" in u for u in session.ui)
-        if changed:
+                             charts=[u["chart"] for u in session.ui if "chart" in u])
+        if any("changed" in u for u in session.ui):                  # a new project was created
             st.session_state.pid = next(u["changed"] for u in session.ui if "changed" in u)
             st.cache_data.clear()
-        if in_dialog and not changed:
-            st.rerun(scope="fragment")                  # just the pop-up: it stays open
-        st.session_state.reopen_chat = in_dialog        # the page changed underneath: redraw it, then reopen
         st.rerun()
 
 
-@st.dialog("Ask the analyst", width="large")
-def ask_dialog(pid):
-    p = database.project(pid) if pid else None
-    st.caption(f"About **{p['name']}**" if p else "About all projects")
-    chat(pid, "dlg", height=460, in_dialog=True)
-
-
+# ---- the analyst panel on the right ----------------------------------------------------------------------------------
 def header(title, caption="", pid=""):
+    """A page's title, and the button that opens the analyst in a panel on the right."""
+    st.session_state.page_pid = pid                      # what the panel is about
     c1, c2 = st.columns([5, 1], vertical_alignment="center")
     c1.markdown(f"## {title}")
     if caption:
         c1.caption(caption)
-    if c2.button("Ask the analyst", icon=":material/forum:", key="ask_btn", width="stretch") or \
-            st.session_state.pop("reopen_chat", False):
-        ask_dialog(st.session_state.get("pid", pid) if pid else pid)
+    is_open = st.session_state.get("panel", False)
+    if c2.button("Close" if is_open else "Ask the analyst", icon=":material/right_panel_close:" if is_open
+                 else ":material/right_panel_open:", key="ask_btn", width="stretch"):
+        st.session_state.panel = not is_open
+        st.rerun()
+
+
+def side_panel():
+    """The analyst, docked on the right of every page while open (app.py places it)."""
+    ps = database.projects()
+    ids = [""] + [p["id"] for p in ps]
+    names = {"": "All projects", **{p["id"]: p["name"] for p in ps}}
+    cur = st.session_state.get("page_pid", "")
+    c1, c2 = st.columns([4, 1], vertical_alignment="bottom")
+    pid = c1.selectbox("The analyst · about", ids, index=ids.index(cur) if cur in ids else 0, format_func=names.get,
+                       key=f"side_about_{cur}")
+    if c2.button("", icon=":material/close:", key="side_close", help="Close the panel"):
+        st.session_state.panel = False
+        st.rerun()
+    chat(pid, "side", height=640)
 
 
 def stamp(pid):
     return database.project(pid)["updated"]
-

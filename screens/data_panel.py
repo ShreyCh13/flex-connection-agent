@@ -71,29 +71,47 @@ def upload(pid, name, key, needs, units, out_col):
 
 
 def research_button(pid, which, key, label):
-    """Ask the research agent for one input; show its findings; save only on a click."""
+    """Ask the research agent for one input. A value a source supports becomes a proposal (Apply / Edit / Discard on
+    the right); if nothing supports a value, say so plainly, keep the current one, and let the person enter their own."""
     p = database.project(pid)
+    name, unit = dictionary.INPUTS[which][:2]
     if st.button(label, key=f"{key}_r", icon=":material/travel_explore:", disabled=not st.session_state.get("has_key")):
         st.session_state.asked = st.session_state.get("asked", 0) + 1
         with widgets.working("Research agent") as step:
-            step(f"searching the web: {dictionary.INPUTS[which][0].lower()} for {p['zone_name']}")
-            q = f"{dictionary.INPUTS[which][0]} ({dictionary.INPUTS[which][1]}) for {p['zone_name']} near {p['place']}"
-            st.session_state[f"{key}_found"] = research.research(q, f"Input: {which}. {dictionary.INPUTS[which][3]}", pid)
-    out = st.session_state.get(f"{key}_found")
+            step(f"searching the web: {name.lower()} for {p['zone_name']}")
+            out = research.research(f"{name} ({unit}) for {p['zone_name']} near {p['place']}",
+                                    f"Input: {which}. {dictionary.INPUTS[which][3]}", pid)
+        v = (out.get("suggested_inputs") or {}).get(which)
+        src = next((f for f in out.get("findings", []) if f.get("url")), {})
+        if v is not None:
+            try:
+                projects.propose(pid, "inputs", {which: v}, f"{src.get('source', 'research')} {src.get('url', '')}".strip(),
+                                 by="research", evidence=out)
+                st.rerun()
+            except ValueError as e:
+                out["caveats"] = f"It suggested {v} {unit}, which was refused: {e}. " + out.get("caveats", "")
+        st.session_state[f"{key}_none"] = out
+    out = st.session_state.get(f"{key}_none")
     if not out:
         return
+    now = calculate.run(pid)["limit"] if which == "limit_mw" else calculate.inputs(p).get(which)
+    st.info(f"**No published figure for {name.lower()}.** Nothing changes: it stays at {now:,.2f} {unit}. "
+            "What it found is below, as evidence only.".replace(".00 ", " "))
     for f in out.get("findings", []):
-        st.markdown(f"- **{f.get('value')} {f.get('unit', '')}** · {f.get('what', '')} · [{f.get('source', 'source')}]({f.get('url', '')})")
+        st.markdown(f"- **{f['value']} {f.get('unit', '')}**" if f.get("value") is not None else "- **no figure**",
+                    unsafe_allow_html=False)
+        st.caption(f"{f.get('what', '')} · [{f.get('source', 'source')}]({f.get('url', '')})")
     if out.get("caveats"):
-        st.caption(out["caveats"][:500])
-    v, unit = (out.get("suggested_inputs") or {}).get(which), dictionary.INPUTS[which][1]
-    if v is None:
-        st.caption("No value suggested: the findings are evidence only.")
-    elif st.button(f"Use {v} {unit}", key=f"{key}_use", type="primary"):
-        src = next((f for f in out.get("findings", []) if f.get("url")), {})
-        projects.set_inputs(pid, {which: v}, "research", f"{src.get('source', 'research')} {src.get('url', '')}")
-        st.session_state.pop(f"{key}_found")
-        st.rerun()
+        st.caption(out["caveats"][:600])
+    c1, c2 = st.columns([2, 1], vertical_alignment="bottom")
+    mine = c1.number_input(f"Have a figure? {name} ({unit})", value=None, key=f"{key}_mine")
+    if c2.button("Use mine", key=f"{key}_use", disabled=mine is None):
+        try:
+            projects.set_inputs(pid, {which: mine}, "entered", "entered after research found no figure")
+            st.session_state.pop(f"{key}_none")
+            st.rerun()
+        except ValueError as e:
+            st.error(str(e))
 
 
 def homes_upload(pid, key):
@@ -170,15 +188,20 @@ def cards(pid, key):
               dash={"heat-wave level": r["hot_f"]})
         fw, up = st.tabs(["Fetch for another place", "Upload temperatures"])
         with fw:
-            c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
-            place = c1.text_input("City", placeholder="e.g. Ashburn, Virginia", key=f"{key}_pl")
-            if c2.button("Fetch", key=f"{key}_wf", disabled=not place):
-                with widgets.working("Fetcher") as step:
-                    step(f"fetching 51 years of hourly weather for {place}")
-                    projects.fetch_weather(pid, place)
-                    step("refitting load to the new weather and rechecking")
-                    recheck.recheck(pid)
-                st.rerun()
+            place = st.text_input("A US city, as 'City, State'", placeholder="e.g. Ashburn, Virginia", key=f"{key}_pl")
+            if place:
+                try:
+                    g = fetchers.geocode(place)
+                    if st.button(f"Fetch weather for {g['place']} ({g['lat']:.2f}, {g['lon']:.2f})", key=f"{key}_wf",
+                                 type="primary"):
+                        with widgets.working("Fetcher") as step:
+                            step(f"fetching 51 years of hourly weather for {g['place']}")
+                            projects.fetch_weather(pid, place)
+                            step("refitting load to the new weather and rechecking")
+                            recheck.recheck(pid)
+                        st.rerun()
+                except ValueError as e:
+                    st.error(str(e))
         with up:
             upload(pid, "temperature", f"{key}_tu", "A time column and an hourly temperature column. Your hours replace "
                    "those in the 51-year record.", ["°F", "°C"], "temp_f")
@@ -255,9 +278,12 @@ def cards(pid, key):
                 changed[k] = v
         c1, c2 = st.columns([1, 3], vertical_alignment="bottom")
         if c1.button("Save", type="primary", key=f"{key}_save", disabled=not changed):
-            projects.set_inputs(pid, changed, "entered", "set by hand")
-            recheck.recheck(pid)
-            st.rerun()
+            try:
+                projects.set_inputs(pid, changed, "entered", "set by hand")
+                recheck.recheck(pid)
+                st.rerun()
+            except ValueError as e:
+                st.error(str(e))
         back = c2.multiselect("Back to the case's value", [k for k in p["inputs"] if k in dictionary.INPUTS],
                               format_func=lambda k: dictionary.INPUTS[k][0], key=f"{key}_reset")
         if back and st.button("Reset", key=f"{key}_resetb"):
@@ -266,12 +292,15 @@ def cards(pid, key):
 
 
 def panel(pid, key):
-    """The cards on the left, the analyst on the right."""
+    """The cards on the left; on the right, changes waiting to be applied and what has changed so far."""
     left, right = st.columns([3, 2], gap="large")
     with left:
         cards(pid, key)
     with right, st.container(key="dock"):                     # pinned: it stays in view while the cards scroll
-        st.markdown("**Or just tell the analyst**")
-        st.caption("“The utility says the limit is 5,600 MW.” · “Switch this to ERCOT Coast.” · “Find CenterPoint's "
-                   "residential share.” · “Make air conditioning 40% flexible.” · “What changes if the wait is 3 years?”")
-        widgets.chat(pid, f"{key}_chat", height=620)
+        st.markdown("**Proposed changes**")
+        if not database.project(pid).get("pending"):
+            st.caption("None waiting. Changes the analyst or the research agent suggest appear here for you to apply, "
+                       "edit or discard. Or open the analyst and say: “The utility says the limit is 5,600 MW.”")
+        widgets.proposals([pid], f"{key}_prop")
+        st.markdown("**History**")
+        widgets.history(pid, f"{key}_hist")

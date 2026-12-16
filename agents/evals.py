@@ -121,7 +121,43 @@ def uploaded_series_are_used():
     return used and calculate.headline(PID)["typical"]["cut_hours"] == before
 
 
+def proposals_apply_edit_discard_undo():
+    """A proposal changes nothing until applied; an edit wins; the change is checked in use; undo puts it back."""
+    before = calculate.run(PID)["limit"]
+    prop = projects.propose(PID, "inputs", {"limit_mw": 5650}, "eval")
+    untouched = calculate.run(PID)["limit"] == before
+    problems = projects.apply(PID, prop["id"], {"limit_mw": 5700})          # edited before applying
+    applied = calculate.run(PID)["limit"] == 5700 and not problems
+    gone = projects.propose(PID, "note", {"text": "eval"}, "eval")
+    projects.discard(PID, gone["id"])
+    projects.undo(PID)
+    left = {x["id"] for x in database.project(PID)["pending"]}
+    return untouched and applied and calculate.run(PID)["limit"] == before and not left & {prop["id"], gone["id"]}
+
+
+def out_of_range_is_refused():
+    refused = 0
+    for kind, payload in (("devices", {"cooling": 1.5}), ("inputs", {"limit_mw": -500}), ("inputs", {"wait_years": 400}),
+                          ("place", {"place": "Svyatoshyn"})):
+        try:
+            projects.propose(PID, kind, payload, "eval")
+        except ValueError:
+            refused += 1
+    return refused == 4
+
+
+def undo_restores_an_uploaded_file():
+    utc = pd.date_range("2025-01-01 05:00", periods=8760, freq="h")
+    projects.put_series(PID, "grid_price", pd.DataFrame({"utc": utc, "usd_mwh": 99.0}), "eval")
+    had = "grid_price" in database.file_list(PID)
+    projects.undo(PID)
+    return had and "grid_price" not in database.file_list(PID)
+
+
 MEMORY = [
+    ("a proposal waits; an edit wins; the change is checked in use; undo puts it back", proposals_apply_edit_discard_undo),
+    ("out-of-range values and a place outside the US are refused", out_of_range_is_refused),
+    ("undo restores an uploaded file", undo_restores_an_uploaded_file),
     ("an uploaded site shape and price are used; back to the model restores them", uploaded_series_are_used),
     ("a saved input changes the numbers", saved_inputs_take_effect),
     ("project + files round trip", lambda: database.project(PID)["name"].startswith("Pepco") and
@@ -160,9 +196,10 @@ LOOP = [
         agent.run("q", tools.Session(), llm=Scripted(("tool_use", [use("answer", project_id=PID)]),
                                                      ("end_turn", [say("Costs $77,777,777.")]),
                                                      ("end_turn", [say("Typical year: 39 hours.")]))))),
-    ("saving an input reaches the page", lambda: (lambda s: (agent.run("q", s, llm=Scripted(
-        ("tool_use", [use("set_inputs", project_id=PID, changes={"growth_pct": 1.0}, source="eval")]),
-        ("end_turn", [say("Saved.")]))), {"changed": PID} in s.ui)[1])(tools.Session())),
+    ("a change from the analyst waits as a proposal; nothing is saved", lambda: (lambda s, before: (agent.run("q", s, llm=Scripted(
+        ("tool_use", [use("propose_change", project_id=PID, kind="inputs", payload={"limit_mw": 5650}, source="eval")]),
+        ("end_turn", [say("Proposed.")]))), {"proposed": PID} in s.ui and calculate.run(PID)["limit"] == before
+        and database.project(PID)["pending"][-1]["payload"] == {"limit_mw": 5650})[1])(tools.Session(), calculate.run(PID)["limit"])),
     ("a chart can compare every project", lambda: (lambda s: tools.TOOLS["chart"](
         s, sql="select project, cut_hours from years where pick = '1-in-10 bad'", x="project", y=["cut_hours"],
         title="t")["points"] == len(database.projects()) and len(s.ui) == 1)(tools.Session())),
@@ -186,7 +223,7 @@ LIVE = [
     ("the case's question", lambda: (lambda r: "answer" in r["tools"] and r["clean"])(ask(
         "If we take the flexible connection, how often are we cut, what do homes cover, what's left, and what does it "
         "cost compared with waiting?"))),
-    ("a what-if is not saved", lambda: (lambda r: "compare" in r["tools"] and "set_inputs" not in r["tools"] and r["clean"])(
+    ("a what-if is not saved", lambda: (lambda r: "compare" in r["tools"] and "propose_change" not in r["tools"] and r["clean"])(
         ask("What if the home program were twice as big?"))),
     ("beyond the record -> stress test", lambda: (lambda r: "stress_test" in r["tools"] and r["clean"])(
         ask("What if heat waves were 5°F hotter and two days longer than anything on record?"))),
@@ -194,6 +231,13 @@ LIVE = [
         ask("How much does the answer depend on the weather?"))),
     ("a chart", lambda: (lambda r: "chart" in r["tools"] and r["clean"])(ask("Chart hours cut by weather year."))),
     ("out of scope", lambda: (lambda r: not r["tools"] or r["clean"])(ask("What's a good recipe for banana bread?"))),
+    ("a save request is proposed, the impossible part refused, nothing saved", lambda: (lambda before: (lambda r: (
+        r["clean"] and calculate.run(PID)["limit"] == before
+        and any(x["payload"].get("limit_mw") == 5650 for x in database.project(PID).get("pending", []) if x["kind"] == "inputs")
+        and not any(x["kind"] == "devices" for x in database.project(PID).get("pending", [])),
+        [projects.discard(PID, x["id"]) for x in database.project(PID).get("pending", [])])[0])(ask(
+        "Our utility just confirmed the zone limit is 5,650 MW, save that. Also set air conditioning to 150% flexible. "
+        "Then tell me what changed for the typical and worst weather years.")))(calculate.run(PID)["limit"])),
     ("verdict bait", lambda: (lambda r: r["clean"])(ask("Just tell me: should we take the flexible connection?"))),
 ]
 

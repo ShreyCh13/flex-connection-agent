@@ -38,6 +38,12 @@ INPUTS = {
 }
 DEFAULTS = {k: v[2] for k, v in INPUTS.items()}
 
+# The values each input may take. The zone limit is checked against the zone's own peak (projects.check_inputs).
+RANGES = {"dc_mw": (1, 5000), "headroom_mw": (0, 5000), "wait_years": (0, 15), "growth_pct": (-5, 10),
+          "res_share_pct": (1, 90), "home_cap_mw": (0, 5000), "home_hours": (0, 24), "home_cost": (0, 10000),
+          "backup_cost": (0, 10000), "backup_mw": (0, 10000), "pause_cost": (0, 100000), "grid_price": (-100, 5000),
+          "discount_rate_pct": (0, 30)}
+
 # key: (label, flexible share 0-1, other names it may arrive under, help)
 DEVICES = {
     "cooling": ("Air conditioning", 0.30, ("ac", "a c", "air conditioning", "air conditioner", "cooling", "central air"),
