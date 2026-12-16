@@ -62,8 +62,11 @@ def upload(pid, name, key, needs, units, out_col):
     daily = s.set_index("utc")[out_col].resample("D").mean()
     spark(daily.index, {"daily average": daily.values}, h=110)
     if st.button(f"Use {f.name}", type="primary", key=f"{key}_go"):
-        projects.put_series(pid, name, s, f"uploaded {f.name}")
-        recheck.recheck(pid)
+        with widgets.working(f"Using {f.name}") as step:
+            step("saving the series and rerunning 51 weather years")
+            projects.put_series(pid, name, s, f"uploaded {f.name}")
+            step("rechecking the numbers a second way")
+            recheck.recheck(pid)
         st.rerun()
 
 
@@ -72,7 +75,8 @@ def research_button(pid, which, key, label):
     p = database.project(pid)
     if st.button(label, key=f"{key}_r", icon=":material/travel_explore:", disabled=not st.session_state.get("has_key")):
         st.session_state.asked = st.session_state.get("asked", 0) + 1
-        with st.spinner("The research agent is searching…"):
+        with widgets.working("Research agent") as step:
+            step(f"searching the web: {dictionary.INPUTS[which][0].lower()} for {p['zone_name']}")
             q = f"{dictionary.INPUTS[which][0]} ({dictionary.INPUTS[which][1]}) for {p['zone_name']} near {p['place']}"
             st.session_state[f"{key}_found"] = research.research(q, f"Input: {which}. {dictionary.INPUTS[which][3]}", pid)
     out = st.session_state.get(f"{key}_found")
@@ -115,9 +119,11 @@ def homes_upload(pid, key):
     if st.button(f"Use {f.name}", type="primary", key=f"{key}_go"):
         mapping = dict(zip(edited["uploaded column"], edited["device"]))
         shares = {d: s for d, s in zip(edited["device"], edited["flexible share (new devices)"]) if d and pd.notna(s)}
-        projects.put_homes(pid, fetchers.to_series(df, tcol, [c for c, d in mapping.items() if d], unit, off), mapping,
-                           shares, f"uploaded {f.name}")
-        recheck.recheck(pid)
+        with widgets.working(f"Using {f.name}") as step:
+            step("matching devices and rerunning 51 weather years")
+            projects.put_homes(pid, fetchers.to_series(df, tcol, [c for c, d in mapping.items() if d], unit, off), mapping,
+                               shares, f"uploaded {f.name}")
+            recheck.recheck(pid)
         st.rerun()
 
 
@@ -143,8 +149,11 @@ def cards(pid, key):
             zone = c1.selectbox("EIA-930 zone", zs, index=zs.index(p["zone"]) if p["zone"] in zs else 0, key=f"{key}_z",
                                 format_func=lambda v: f"{fetchers.zone_name(v)} · {v}" if fetchers.zone_name(v) != v else v)
             if c2.button("Fetch", key=f"{key}_zf", disabled=zone == p["zone"]):
-                projects.fetch_zone(pid, zone)
-                recheck.recheck(pid)
+                with widgets.working("Fetcher") as step:
+                    step(f"fetching EIA-930 hourly load for {fetchers.zone_name(zone)}")
+                    projects.fetch_zone(pid, zone)
+                    step("rerunning 51 weather years and rechecking")
+                    recheck.recheck(pid)
                 st.rerun()
         with up:
             upload(pid, "zone_load", f"{key}_zu", "A time column and an hourly load column (MW or kW), a year or more.",
@@ -164,8 +173,11 @@ def cards(pid, key):
             c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
             place = c1.text_input("City", placeholder="e.g. Ashburn, Virginia", key=f"{key}_pl")
             if c2.button("Fetch", key=f"{key}_wf", disabled=not place):
-                projects.fetch_weather(pid, place)
-                recheck.recheck(pid)
+                with widgets.working("Fetcher") as step:
+                    step(f"fetching 51 years of hourly weather for {place}")
+                    projects.fetch_weather(pid, place)
+                    step("refitting load to the new weather and rechecking")
+                    recheck.recheck(pid)
                 st.rerun()
         with up:
             upload(pid, "temperature", f"{key}_tu", "A time column and an hourly temperature column. Your hours replace "

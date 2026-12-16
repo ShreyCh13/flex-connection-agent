@@ -46,7 +46,14 @@ def first_projects():
 first_projects()
 st.markdown("<style>[data-testid='stMetricValue']{font-size:1.6rem} [data-testid='stCaptionContainer']{color:#64748B}"
             "[data-testid='stLayoutWrapper']:has(> .st-key-dock){position:sticky;top:3.5rem}"
+            ".working{position:fixed;right:1.5rem;bottom:4.5rem;z-index:10000;background:#0F172A;color:#F8FAFC;"
+            "padding:.6rem .9rem;border-radius:10px;font-size:.85rem;max-width:340px;box-shadow:0 6px 20px #0003}"
+            ".working .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#2DD4BF;margin-right:6px;"
+            "animation:pulse 1s infinite} @keyframes pulse{50%{opacity:.25}}"
             "</style>", unsafe_allow_html=True)
+done, when = st.session_state.pop("done", (None, 0))   # an action finished just before the page redrew
+if done and time.time() - when < 3:
+    st.toast(done, icon=":material/check_circle:")
 
 page = st.navigation([
     st.Page("app/projects.py", title="Projects", icon=":material/dashboard:", default=True),

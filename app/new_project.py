@@ -40,17 +40,16 @@ if not new:
                             if fetchers.zone_name(z) != z else z, help="EIA-930 balancing-authority subregions, hourly "
                             "2022-2025.")
     if st.button("Create project", type="primary", disabled=not (name and place and (zone or load is not None))):
-        with st.status("Setting up…", expanded=True) as box:
-            st.write("Finding the place, fetching zone load and 51 years of hourly temperature…")
-            try:
+        try:
+            with widgets.working(f"Setting up {name}") as step:
+                step(f"finding {place}, fetching zone load and 51 years of hourly weather")
                 p = projects.create(name, place, zone, mw, load=load)
-                st.write("Running every weather year and the independent recheck…")
+                step("running every weather year and the independent recheck")
                 recheck.recheck(p["id"])
-                st.session_state.new_pid = st.session_state.pid = p["id"]
-                box.update(label="Created", state="complete")
-                st.rerun()
-            except Exception as e:
-                box.update(label=f"Couldn't set it up: {e}", state="error")
+            st.session_state.new_pid = st.session_state.pid = p["id"]
+            st.rerun()
+        except Exception as e:
+            st.error(f"Couldn't set it up: {e}")
     st.divider()
     st.markdown("**Or tell the analyst**, e.g. _“Set up a 300 MW site near Houston on ERCOT Coast, and find the "
                 "residential share for CenterPoint.”_ It uses the same fetchers and the research agent.")

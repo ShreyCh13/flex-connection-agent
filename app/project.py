@@ -1,9 +1,13 @@
 """
-Project: one project in three tabs.
+Project: one project in four tabs.
   Answer             the case's question for one weather year (typical by default), any day hour by hour, when cuts fall
-  Weather and risk   all 51 weather years, weather events, and stress tests beyond the record
-  Data and setup     inputs and their fetchers, home devices, notes, the hourly table
+  Weather and risk   three plain questions: how much the weather changes the answer, what makes a bad year bad, and
+                     what if it gets worse than anything on record
+  Data and setup     one card per data column with Fetch / Upload / Research, the analyst beside them
+  Output             the results by weather year and the full hourly table, downloadable
 """
+import io
+
 import pandas as pd
 import streamlit as st
 
@@ -26,7 +30,7 @@ if other != pid:
     st.session_state.pid = other
     st.rerun()
 
-answer, risk, setup = st.tabs(["Answer", "Weather and risk", "Data and setup"])
+answer, risk, setup, output = st.tabs(["Answer", "Weather and risk", "Data and setup", "Output"])
 
 # ---- Answer ----------------------------------------------------------------------------------------------------------
 with answer:
@@ -76,52 +80,54 @@ with answer:
         st.plotly_chart(widgets.when_map(df), width="stretch", config=widgets.CFG)
 
 # ---- Weather and risk ------------------------------------------------------------------------------------------------
-with risk:
-    st.markdown("Every year of real weather since 1975, replayed on today's grid. The highlighted years are the "
-                "typical, the 1-in-10 bad and the worst.")
-    c1, c2 = st.columns([3, 2])
-    what = c1.segmented_control("Show", ["Hours cut", "Cost per year", "NPV vs waiting"], default="Hours cut") or "Hours cut"
-    order = c2.segmented_control("Order", ["By year", "Worst first"], default="Worst first",
-                                 help="Worst first reads as a chance: e.g. at 10%, one weather year in ten is at "
-                                      "least this bad.") or "Worst first"
-    series = {"Hours cut": s.cut_hours, "Cost per year": s.cost_year, "NPV vs waiting": npv}[what]
-    st.plotly_chart(widgets.years_chart(series.rename("v").rename_axis("weather_year").reset_index(), "v", h["picks"],
-                                   label=what, ranked=order == "Worst first"), width="stretch", config=widgets.CFG)
-    c1, c2, c3 = st.columns(3)
-    with c1:
-        st.metric(dictionary.METRICS["event_share"][0], f"{h['event_share_pct']:.0f}%", help=dictionary.METRICS["event_share"][1])
-        st.caption(f"Heat wave: 3+ days reaching {r['hot_f']:.0f}°F; cold snap: 3+ days down to {r['cold_f']:.0f}°F")
-    with c2:
-        st.metric("Heat-wave days, typical year", f"{s.loc[h['picks']['typical']].heat_wave_days:.0f}",
-                  help="Days inside heat waves in the typical weather year.")
-        st.caption(f"Worst year {h['picks']['worst']}: {s.loc[h['picks']['worst']].heat_wave_days:.0f} days")
-    with c3:
-        corr = s.cut_hours.corr(s.heat_wave_days)
-        st.metric("Hours cut move with heat-wave days", f"{corr:.2f}",
-                  help="Correlation across the 51 weather years: 1 = they rise and fall together, 0 = unrelated.")
+def three(summary):
+    """The typical, 1-in-10 bad and worst years of a set of 51."""
+    return {k: summary.set_index("weather_year").loc[y] for k, y in engine.picks(summary).items()}
 
-    st.markdown("#### Stress test: worse than anything on record")
-    c1, c2, c3, c4 = st.columns(4)
-    hot = c1.slider("Heat waves hotter by (°F)", 0.0, 8.0, 3.0, 0.5)
-    longer = c2.slider("Heat waves longer by (days)", 0, 5, 2)
-    grow = c3.slider("Extra years of load growth", 0, 10, 0)
-    lower = c4.slider("Limit lower by (MW)", 0, 300, 0, 25)
-    ch = {"limit_mw": r["limit"] - lower} if lower else None
-    sh = engine.headline(pid, ch, hotter_f=hot, longer_days=longer, growth_years=grow)
-    sr = engine.run(pid, ch, hotter_f=hot, longer_days=longer, growth_years=grow)["summary"].set_index("weather_year")
-    c = st.columns(4)
-    for col, (lab, k, f) in zip(c, [("Hours cut, typical", "cut_hours", widgets.hours), ("Hours cut, worst", None, widgets.hours),
-                                    ("Cost per year, typical", "cost_year", widgets.money), ("NPV vs waiting", "npv", widgets.money)]):
-        if k == "npv":
-            new, old = sh["npv"]["typical"], h["npv"]["typical"]
-        elif k is None:
-            new, old = sh["range"]["cut_hours"][1], h["range"]["cut_hours"][1]
-        else:
-            new, old = sh["typical"][k], h["typical"][k]
-        col.metric(lab, f(new), delta=f(new - old), delta_color="inverse" if k != "npv" else "normal",
-                   help="Stressed, with the change from today's weather record.")
-    st.plotly_chart(widgets.years_chart(s.reset_index(), "cut_hours", h["picks"], other=sr.cut_hours, label="Hours cut",
-                                   ranked=order == "Worst first"), width="stretch", config=widgets.CFG)
+
+with risk:
+    today = three(r["summary"])
+    TITLES = {"typical": "A typical year", "1-in-10 bad": "A bad year (1 in 10)", "worst": "The worst year on record"}
+    NOTES = {"typical": "half the years are milder", "1-in-10 bad": "only 5 of 51 years were worse",
+             "worst": "the worst of 51 years"}
+
+    st.markdown("#### 1 · How much does the weather change the answer?")
+    st.caption("This site was run on today's grid with the weather of every year from 1975 to 2025: 51 possible years.")
+    for col, (k, row) in zip(st.columns(3), today.items()):
+        col.metric(TITLES[k], widgets.hours(row.cut_hours) + " cut", help=f"{row.name} weather · {NOTES[k]}")
+        col.caption(f"{row.name} weather · {widgets.money(row.cost_year)} a year to cover · {NOTES[k]}")
+    st.plotly_chart(widgets.spread_chart(r["summary"], h["picks"]), width="stretch", config=widgets.CFG)
+
+    st.markdown("#### 2 · What makes a bad year bad?")
+    t, w = today["typical"], today["worst"]
+    st.markdown(f"**Heat waves.** {h['event_share_pct']:.0f}% of all cut hours fall inside heat waves (3 or more days in "
+                f"a row reaching {r['hot_f']:.0f}°F). The typical year ({t.name}) had {t.heat_wave_days:.0f} heat-wave "
+                f"days; the worst ({w.name}) had {w.heat_wave_days:.0f}.")
+    st.plotly_chart(widgets.heat_chart(r["summary"], h["picks"]), width="stretch", config=widgets.CFG)
+
+    st.markdown("#### 3 · What if it gets worse than anything on record?")
+    SCENARIOS = {"Heat waves 3°F hotter": dict(hotter_f=3.0), "Heat waves 3 days longer": dict(longer_days=3),
+                 "5 more years of load growth": dict(growth_years=5),
+                 "Limit 100 MW lower": dict(changes={"limit_mw": r["limit"] - 100}),
+                 "All four together": dict(hotter_f=3.0, longer_days=3, growth_years=5, changes={"limit_mw": r["limit"] - 100}),
+                 "My own": None}
+    pick = st.segmented_control("Pick a scenario", list(SCENARIOS), default="Heat waves 3°F hotter") or "Heat waves 3°F hotter"
+    stress = SCENARIOS[pick]
+    if stress is None:
+        c1, c2, c3, c4 = st.columns(4)
+        stress = dict(hotter_f=c1.slider("Heat waves hotter (°F)", 0.0, 8.0, 2.0, 0.5),
+                      longer_days=c2.slider("Heat waves longer (days)", 0, 5, 1),
+                      growth_years=c3.slider("More years of growth", 0, 10, 0),
+                      changes={"limit_mw": r["limit"] - c4.slider("Limit lower by (MW)", 0, 300, 0, 25)})
+    run_s = engine.run(pid, stress.get("changes"), **{k: v for k, v in stress.items() if k != "changes"})
+    after = three(run_s["summary"])
+    for col, k in zip(st.columns(3), today):
+        old, new = today[k], after[k]
+        col.metric(TITLES[k], widgets.hours(new.cut_hours) + " cut", delta=f"{new.cut_hours - old.cut_hours:+,.0f} h vs today",
+                   delta_color="inverse", help="With the scenario, against the weather on record.")
+        col.caption(f"{widgets.money(new.cost_year)} a year to cover (today {widgets.money(old.cost_year)})")
+    st.plotly_chart(widgets.spread_chart(r["summary"], h["picks"], stressed=run_s["summary"].set_index("weather_year").cut_hours),
+                    width="stretch", config=widgets.CFG)
 
 # ---- Data and setup --------------------------------------------------------------------------------------------------
 with setup:
@@ -133,13 +139,49 @@ with setup:
         if note and st.button("Save note"):
             projects.add_note(pid, note)
             st.rerun()
-    st.markdown(f"#### The hourly table · {y} weather")
-    st.dataframe(df.head(8760), height=320, hide_index=True,
-                 column_config={c: st.column_config.Column(ui_label, help=help_) for c in df.columns
-                                for ui_label, help_ in [dictionary.column_help(c)]})
-    st.download_button(f"Download {y} (CSV)", df.to_csv(index=False).encode(), f"{p['name']} {y}.csv")
     with st.expander("Delete this project"):
         if st.button("Delete for good", type="secondary"):
             database.delete_project(pid)
             st.session_state.pop("pid", None)
             st.switch_page("app/projects.py")
+
+# ---- Output ----------------------------------------------------------------------------------------------------------
+SUMMARY = {"weather_year": "Weather year", "pick": "Typical / bad / worst", "cut_hours": "Hours cut", "cut_days": "Days with cuts", "cut_mwh": "Energy cut (MWh)",
+           "peak_cut_mw": "Biggest cut (MW)", "homes_mwh": "Homes cover (MWh)", "backup_mwh": "Backup (MWh)",
+           "paused_mwh": "Paused (MWh)", "cost_homes": "Homes cost ($)", "cost_backup": "Backup cost ($)",
+           "cost_paused": "Paused cost ($)", "cost_year": "Cost per year ($)", "npv": "NPV vs waiting ($)",
+           "grid_bill": "Power bill ($)", "heat_wave_days": "Heat-wave days", "cold_snap_days": "Cold-snap days",
+           "event_cut_hours": "Hours cut in weather events"}
+
+
+def labelled(df):
+    """Readable column names for the screen and for downloads."""
+    return df.rename(columns=lambda c: SUMMARY.get(c) or dictionary.column_help(c)[0])
+
+
+with output:
+    st.markdown("#### Results by weather year")
+    by_year = r["summary"].assign(npv=npv.values)[[c for c in SUMMARY if c != "pick"]]
+    by_year.insert(1, "pick", by_year.weather_year.map({v: k for k, v in h["picks"].items()}).fillna(""))
+    st.dataframe(labelled(by_year.round(0)), hide_index=True, height=300, width="stretch")
+    st.download_button("Download results by weather year (CSV)", labelled(by_year).to_csv(index=False).encode(),
+                       f"{p['name']} - results by weather year.csv", icon=":material/download:")
+
+    st.markdown("#### The hourly table")
+    yo = st.selectbox("Weather year", order, format_func=lambda v: labels.get(v, str(v)), key="out_year")
+    hourly = engine.table(r, [yo])
+    st.dataframe(hourly, height=320, hide_index=True,
+                 column_config={c: st.column_config.Column(lab, help=help_) for c in hourly.columns
+                                for lab, help_ in [dictionary.column_help(c)]})
+    c1, c2 = st.columns(2)
+    c1.download_button(f"Download {yo} hourly (CSV, 8,760 rows)", labelled(hourly).to_csv(index=False).encode(),
+                       f"{p['name']} - hourly {yo}.csv", icon=":material/download:")
+    if c2.button("Prepare all 51 weather years (CSV in a zip, about 450,000 rows)", icon=":material/folder_zip:"):
+        with widgets.working("Preparing the full table") as step:
+            step("writing every hour of 51 weather years")
+            buf = io.BytesIO()
+            labelled(engine.table(r)).to_csv(buf, index=False, compression={"method": "zip", "archive_name": "hourly.csv"})
+            st.session_state.full_zip = (pid, buf.getvalue())
+    if st.session_state.get("full_zip", (None,))[0] == pid:
+        c2.download_button("Download all 51 weather years (zip)", st.session_state.full_zip[1],
+                           f"{p['name']} - hourly, all weather years.zip", type="primary", icon=":material/download:")

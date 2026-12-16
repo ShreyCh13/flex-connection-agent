@@ -31,9 +31,11 @@ def check(answer, outputs, question):
                    and not any(abs(v - s) <= max(0.5, 0.02 * s) for s in seen)})
 
 
-def run(question, session, history=(), llm=None, verbose=False):
-    """Answer one question. Returns the answer, the steps and the seconds; page actions are left in session.ui."""
+def run(question, session, history=(), llm=None, verbose=False, on_step=lambda tool: None):
+    """Answer one question. Returns the answer, the steps and the seconds; page actions are left in session.ui.
+    on_step(tool) is called as each step starts, so the screen can say what is happening."""
     llm = llm or calls.client()
+    on_step("thinking")
     system = prompts.ANALYST + lessons.as_instructions() + (
         f"\n\nOn screen now: project {session.project_id}." if session.project_id else "")
     messages = [*history, {"role": "user", "content": question}]
@@ -47,6 +49,7 @@ def run(question, session, history=(), llm=None, verbose=False):
             break
         for b in resp.content:                                   # web searches and their citations count as sources
             if b.type == "server_tool_use":
+                on_step(b.name)
                 steps.append({"tool": b.name, "input": dict(b.input)})
             elif b.type == "text":
                 outputs += [getattr(c, "cited_text", "") for c in getattr(b, "citations", None) or []]
@@ -58,6 +61,7 @@ def run(question, session, history=(), llm=None, verbose=False):
             loose = check(answer, outputs, question)
             if loose and not checked:                            # send it back once to source or drop those numbers
                 checked = True
+                on_step("number check")
                 steps.append({"tool": "number check", "input": {"not_in_any_tool_result": loose}})
                 messages.append({"role": "user", "content": f"These numbers are not in any tool result: {loose}. Get "
                                  "them from a tool or drop them, then write the full answer again (don't mention this)."})
@@ -66,6 +70,7 @@ def run(question, session, history=(), llm=None, verbose=False):
             break
         results = []
         for b in wanted:                                         # run each tool Claude asked for
+            on_step(b.name)
             t0 = time.time()
             try:
                 out = tools.TOOLS[b.name](session, **b.input)

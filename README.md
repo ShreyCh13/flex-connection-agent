@@ -69,14 +69,19 @@ it writes must appear in a tool's output; if not, the answer goes back once. Aro
   questions run on every code change.
 
 **4 · Screens.** **Projects:** a card per site with hours cut, cost per year and NPV vs waiting, plus the spread over
-51 weather years. **Project:** three tabs.
+51 weather years. **Project:** four tabs.
 - **Answer:** any day, hour by hour; when cuts happen.
-- **Weather and risk:** the spread, events and stress tests.
+- **Weather and risk:** three plain questions: how much the weather changes the answer (typical, 1-in-10 bad,
+  worst), what makes a bad year bad (heat waves), and what if it gets worse than the record (preset scenarios).
 - **Data and setup:** one card per column of the table (zone load and limit, temperature, homes by device, site
   load, grid price), each showing its source and its series, with Fetch / Upload / Research, and the analyst pinned
   beside the cards. The case's single numbers stay folded away.
 
-**New project** sets up a site in seconds. **Ask** is the analyst full-page. **Behind the scenes** holds the
+- **Output:** the results for each of 51 weather years, and the full hourly table, as CSV (one year, or all 51 in a
+  zip).
+
+Anything slow (a fetch, an upload, research, the analyst) shows what it's doing in a small tab in the bottom-right
+corner. **New project** sets up a site in seconds. **Ask** is the analyst full-page. **Behind the scenes** holds the
 checks, logs and lessons.
 
 ### How weather drives everything

@@ -53,7 +53,8 @@ with learn:
     st.caption("The lessons agent reads thumbs-down answers and their comments, failed rechecks, tool errors and eval "
                "results, and proposes lessons. Approved lessons are added to the analyst's instructions.")
     if st.button("Propose lessons from recent use", disabled=not st.session_state.get("has_key")):
-        with st.spinner("Reading feedback and logs…"):
+        with widgets.working("Lessons agent") as step:
+            step("reading thumbs-down answers, failed checks and errors")
             found = lessons.propose()
         st.toast(f"{len(found)} lessons proposed")
     for x in database.lessons():

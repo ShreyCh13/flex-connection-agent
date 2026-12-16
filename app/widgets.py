@@ -3,6 +3,8 @@ widgets.py - the pieces every page shares: number formats, metrics with their "?
 the pop-up, on the Ask page and beside the data cards).
 """
 import json
+import time
+from contextlib import contextmanager
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -93,29 +95,38 @@ def when_map(df):
     return layout(fig, 300)
 
 
-def years_chart(summary, col, picks, other=None, label="", ranked=False):
-    """One bar per weather year. ranked=True sorts worst first, so the x-axis reads as a chance: the share of weather
-    years at least this bad."""
-    s = summary.set_index("weather_year")[col]
-    mark = {v: k for k, v in picks.items()}
-    if ranked:
-        s = s.sort_values(ascending=label.startswith("NPV"))        # worst = most hours or cost, least NPV
-        x = [f"{100 * (i + 1) / len(s):.0f}%" for i in range(len(s))]
-    else:
-        x = list(s.index)
-    fig = go.Figure(go.Bar(x=x, y=s.values, name="As is", marker_color=["#0F766E" if y in mark else "#CBD5E1"
-                                                                         for y in s.index],
-                           text=[mark.get(y, "") for y in s.index], textposition="outside", textfont_size=11,
-                           customdata=list(s.index), hovertemplate="%{customdata} weather: %{y:,.0f}<extra></extra>"))
-    if other is not None:
-        o = other.reindex(s.index)
-        fig.add_scatter(x=x, y=o.values, mode="markers", name="Stressed", customdata=list(s.index),
-                        marker=dict(color="#7C3AED", size=7, symbol="diamond"),
-                        hovertemplate="%{customdata} weather, stressed: %{y:,.0f}<extra></extra>")
-    fig.update_yaxes(title_text=label)
-    fig.update_xaxes(title_text="Share of weather years at least this bad" if ranked else "Weather year",
-                     type="category" if ranked else None, dtick=5 if ranked else None)
-    return layout(fig, 320, showlegend=other is not None)
+def spread_chart(summary, picks, col="cut_hours", unit="hours cut", stressed=None):
+    """51 years of weather, mildest to worst, one bar each; the typical, 1-in-10 bad and worst years named on the chart.
+    stressed: the same years under a stress scenario, drawn as dots on top."""
+    s = summary.set_index("weather_year")[col].sort_values(kind="stable")
+    names = {v: k for k, v in picks.items()}
+    x = list(range(1, len(s) + 1))
+    fig = go.Figure(go.Bar(x=x, y=s.values, customdata=list(s.index), name="weather on record",
+                           marker_color=["#0F766E" if y in names else "#CBD5E1" for y in s.index],
+                           hovertemplate="%{customdata} weather: %{y:,.0f} " + unit + "<extra></extra>"))
+    for xi, y in zip(x, s.index):
+        if y in names:
+            fig.add_annotation(x=xi, y=s[y], text=f"{names[y]}<br>({y})", showarrow=False, yshift=18, font_size=11)
+    if stressed is not None:
+        fig.add_scatter(x=x, y=stressed.reindex(s.index).values, mode="markers", name="with the stress",
+                        marker=dict(color="#7C3AED", size=7), customdata=list(s.index),
+                        hovertemplate="%{customdata} weather, stressed: %{y:,.0f} " + unit + "<extra></extra>")
+    fig.update_xaxes(title_text="51 years of weather (1975-2025), from the mildest to the worst", showticklabels=False)
+    fig.update_yaxes(title_text=unit.capitalize())
+    return layout(fig, 320, showlegend=stressed is not None, margin=dict(l=0, r=0, t=40, b=0))
+
+
+def heat_chart(summary, picks):
+    """Each dot a year of weather: days in heat waves against hours cut."""
+    names = {v: k for k, v in picks.items()}
+    fig = go.Figure(go.Scatter(x=summary.heat_wave_days, y=summary.cut_hours, mode="markers+text",
+                               text=[f"{names[y]} ({y})" if y in names else "" for y in summary.weather_year],
+                               textposition="top center", customdata=summary.weather_year,
+                               marker=dict(size=8, color=["#0F766E" if y in names else "#94A3B8" for y in summary.weather_year]),
+                               hovertemplate="%{customdata}: %{x} heat-wave days, %{y} hours cut<extra></extra>"))
+    fig.update_xaxes(title_text="Days in heat waves that year")
+    fig.update_yaxes(title_text="Hours cut")
+    return layout(fig, 300, showlegend=False)
 
 
 def devices_chart(df, devices):
@@ -143,6 +154,39 @@ def draw(c, key):
     st.plotly_chart(layout(fig, 300, title=dict(text=c["title"], font_size=14),
                            colorway=["#0F766E", "#F59E0B", "#7C3AED", "#2563EB", "#94A3B8"]),
                     width="stretch", key=key, config=CFG)
+
+
+# ---- the bottom-right "working on it" tab ---------------------------------------------------------------------------
+STEP_WORDS = {"thinking": "reading the question", "answer": "working out the case's numbers", "compare": "running a what-if",
+              "stress_test": "running a stress test", "query": "looking through the data", "chart": "drawing a chart",
+              "research": "searching the web for sources", "web_search": "searching the web",
+              "create_project": "setting up the project: fetching load and 51 years of weather",
+              "change_data": "fetching new data", "set_inputs": "saving inputs", "reset_inputs": "resetting inputs",
+              "set_devices": "saving flexible shares", "project_info": "reading the project", "list_projects": "looking at projects",
+              "fetch": "fetching", "read_skill": "reading its know-how", "map_columns": "matching device names",
+              "add_note": "saving a note", "number check": "checking every number against the data"}
+
+
+@contextmanager
+def working(what):
+    """While something slow runs, a small tab in the bottom-right corner says what is happening; when it's done, a toast.
+    Use:  with working("Research agent") as step:  step("searching…"); ..."""
+    box, started = st.empty(), time.time()
+
+    def step(text):
+        box.markdown(f"<div class='working'><span class='dot'></span><b>{what}</b><br>{STEP_WORDS.get(text, text)}</div>",
+                     unsafe_allow_html=True)
+    step("starting…")
+    try:
+        yield step
+    except Exception as e:
+        box.empty()
+        st.toast(f"{what} didn't finish: {e}", icon=":material/error:")
+        raise
+    box.empty()
+    done = f"{what} · done in {time.time() - started:.0f} s"
+    st.toast(done, icon=":material/check_circle:")
+    st.session_state.done = (done, time.time())        # if the page redraws right away, app.py shows it again
 
 
 # ---- chat -------------------------------------------------------------------------------------------------------------
@@ -182,9 +226,9 @@ def chat(pid, key, height=None, in_dialog=False):
         with box:
             with st.chat_message("user"):
                 st.markdown(q)
-            with st.chat_message("assistant"), st.spinner("Working it out from the data…"):
+            with st.chat_message("assistant"), st.spinner("Working it out from the data…"), working("Analyst") as step:
                 try:
-                    r = analyst.run(q, session, hist)
+                    r = analyst.run(q, session, hist, on_step=step)
                 except Exception as e:
                     r = {"answer": f"Something went wrong: {type(e).__name__}: {e}", "steps": [], "seconds": 0}
         database.add_message(pid, "assistant", r["answer"] or "(no answer)", steps=r["steps"], seconds=r["seconds"],
