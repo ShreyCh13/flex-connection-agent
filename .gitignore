@@ -3,3 +3,6 @@ __pycache__/
 .env
 traces/
 data/raw_eia/
+data/local.db
+data/evals.db
+.claude/

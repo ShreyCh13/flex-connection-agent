@@ -1,30 +1,28 @@
 """
-tools.py - everything the agent can do, each tool defined once: its group, what it's for, its inputs, its code.
-The list Claude sees (SPECS) is built from these definitions, so the two can't drift apart.
+tools.py - everything the analyst can do, each defined once (group, what it's for, inputs, code). The list Claude
+sees is built from these definitions.
 
-  data    list_tables · profile_table · run_sql · save_table               look at, query and build on any table
-  model   case_info · case_answer · what_if · money · simulate_load        the case, what-ifs, money, rules on any load
-  app     set_assumptions · chart                                          change the app's inputs, draw in the chat
-Every tool gets the session: its workspace, its current assumptions, and the page actions to hand back to the app.
+  projects  list_projects · project_info · create_project · set_inputs · set_devices · add_note
+  data      fetch · research · map_columns · query
+  engine    answer · compare · stress_test
+  show      chart
+  know-how  read_skill
 """
+import json
 from dataclasses import dataclass, field
 
-from . import analysis, data, model
-from .workspace import Workspace
+import duckdb
 
-CHANGES = {"type": "object", "description": "assumption -> value on top of the current ones, e.g. {\"temp_shift_f\": 3}. "
-           "Names: " + ", ".join(model.DEFAULTS)}
+from . import ROOT, engine, projects, recheck, schema, sources, store
+
 TOOLS, SPECS = {}, []
+SKILLS = ROOT / "skills"
 
 
 @dataclass
 class Session:
-    ws: Workspace = field(default_factory=Workspace)
-    current: dict = field(default_factory=dict)          # assumptions changed from the case
-    ui: list = field(default_factory=list)               # page actions for the app: {"set": ...} / {"chart": ...}
-
-    def a(self, changes=None):
-        return model.assumptions(**{**self.current, **(changes or {})})
+    project_id: str = ""                         # the project on screen, if any
+    ui: list = field(default_factory=list)       # things for the page: {"chart": ...}, {"changed": project_id}
 
 
 def tool(group, description, required=(), **inputs):
@@ -36,104 +34,195 @@ def tool(group, description, required=(), **inputs):
     return add
 
 
-S, I, N, B = ({"type": t} for t in ("string", "integer", "number", "boolean"))
-
-# ---- data ---------------------------------------------------------------------------------------------------------------
-@tool("data", "Every table: the case (`hours`), uploads, saved tables and simulation results, with rows and source.")
-def list_tables(s):
-    return {"tables": s.ws.tables(s.a())}
+S, N, O = {"type": "string"}, {"type": "number"}, {"type": "object"}
+PID = {"type": "string", "description": "project id (list_projects)"}
+CHANGES = {"type": "object", "description": "input -> value. Inputs: " + ", ".join(
+    f"{k} ({v[0]}, {v[1]})" for k, v in schema.INPUTS.items())}
 
 
-@tool("data", "What a table holds: column types, missing values, ranges; for time columns the span, step, gaps and "
-      "time zone; the first rows. Always profile an upload before using it.", ["table"], table=S)
-def profile_table(s, table):
-    return s.ws.profile(table, s.a())
+def _money(x):
+    return round(float(x))
 
 
-@tool("data", "One read-only SELECT (DuckDB SQL) across all tables; joins allowed. Aggregate in SQL: at most 200 rows "
-      "come back. `hours` reflects the current assumptions plus any changes given.", ["sql"], sql=S, changes=CHANGES)
-def run_sql(s, sql, changes=None):
-    df = s.ws.sql(sql, s.a(changes))
-    num = df.select_dtypes("number").columns
-    return {"rows": df.head(200).round({c: 3 for c in num}).astype({c: str for c in df.columns if c not in num})
-            .to_dict("records"), "row_count": len(df)}
+# ---- projects -------------------------------------------------------------------------------------------------------
+@tool("projects", "Every project with its zone, site and headline numbers (typical weather year, and the range).")
+def list_projects(s):
+    out = []
+    for p in store.projects():
+        h = engine.headline(p["id"])
+        out.append({"id": p["id"], "name": p["name"], "zone": p["zone_name"], "place": p["place"],
+                    "site_mw": engine.inputs(p)["dc_mw"], "cut_hours_typical": h["typical"]["cut_hours"],
+                    "cost_per_year_typical_usd": _money(h["typical"]["cost_year"]),
+                    "npv_vs_waiting_typical_usd": _money(h["npv"]["typical"])})
+    return {"projects": out}
 
 
-@tool("data", "Keep a SELECT's result as a new table to build on (cleaned upload, a subset, a join). Uploads and `hours` "
-      "are never overwritten.", ["name", "sql"], name=S, sql=S, note=S, replace=B)
-def save_table(s, name, sql, note="", replace=False):
-    return s.ws.save(name, sql, s.a(), note, replace)
+@tool("projects", "A project's inputs and where each came from, its home devices and their flexible shares, notes, "
+      "data files, the hourly table's columns, and facts about the data (weather years, fit, enrolled homes).", ["project_id"],
+      project_id=PID)
+def project_info(s, project_id):
+    p, r = store.project(project_id), engine.run(project_id)
+    a = r["a"]
+    return {"name": p["name"], "zone": p["zone_name"], "place": p["place"],
+            "inputs": {k: {"label": v[0], "unit": v[1], "value": a.get(k), **p["sources"].get(k, {})}
+                       for k, v in schema.INPUTS.items()},
+            "zone_limit_used_mw": round(r["limit"]), "devices": {d: {"label": schema.device_label(d),
+                                                                     "flexible_share": {**{k: v[1] for k, v in schema.DEVICES.items()}, **p["devices"]}.get(d, 0)}
+                                                                 for d in r["devices"]},
+            "notes": p["notes"], "files": store.file_list(project_id),
+            "columns": {c: schema.column_help(c) for c in engine.table(r, [r["ref"]]).columns},
+            "weather_years": f"{r['years'][0]}-{r['years'][-1]}", "latest_metered_year": r["ref"],
+            "load_years": r["load_years"], "fit_r2": round(r["fit_r2"], 3),
+            "enrolled_share_of_homes_pct": round(100 * r["enrolled_share"], 1),
+            "heat_wave_threshold_f": round(r["hot_f"], 1), "cold_snap_threshold_f": round(r["cold_f"], 1)}
 
 
-# ---- model --------------------------------------------------------------------------------------------------------------
-@tool("model", "The case's data: sources and what's real / modeled / simulated, the columns of `hours`, gaps filled, "
-      "the weather model's fit, the home program's implied enrollment, and the current assumptions.")
-def case_info(s):
-    a, fit = s.a(), model.weather_fit()
-    return {"zone": data.ZONE_NAME, "data": analysis.data_note(), "assumptions": a,
-            "hours_columns": {"keys": "weather_year (the case), wait_year, date, month, hour (1-24, hour-ending EST), weekday",
-                              "real": "zone_mw_actual, temp_f, power_usd_mwh and gas_usd_mmbtu (daily, context only)",
-                              "modeled": "zone_mw (rescaled to 2025 energy + temp shift + growth), weather_mw, "
-                                         "home_mw, home_hvac_mw, home_wh_mw, home_ev_mw, home_other_mw",
-                              "simulated": "hvac_avail_mw, wh_avail_mw, ev_avail_mw, homes_avail_mw",
-                              "calculated": ", ".join(model.RESULT) + ", dc_grid_mw",
-                              "flags": "load_filled, temp_source (NOAA/ERA5), price_filled"},
-            "weather_fit": {"r2": round(fit["r2"], 3), "mean_abs_error_mw": round(fit["mae_mw"])},
-            "home_enrollment_pct": model.case(a).attrs["enrollment_pct"]}
+@tool("projects", "Create a project: finds the place, fetches zone load (EIA-930) and 51 years of temperature, assumes "
+      "the case's inputs. Use fetch(kind='zones') first to find the zone code.", ["name", "place", "zone"],
+      name=S, place={"type": "string", "description": "a city, e.g. 'Dallas, Texas'"},
+      zone={"type": "string", "description": "EIA-930 zone code, e.g. ERCO-NCEN"}, site_mw=N, notes=S)
+def create_project(s, name, place, zone, site_mw=200, notes=""):
+    p = projects.create(name, place, zone, site_mw, notes=notes)
+    s.project_id = p["id"]
+    s.ui.append({"changed": p["id"]})
+    recheck.recheck(p["id"])
+    return {"created": p["id"], "name": p["name"], "headline": engine.headline(p["id"])}
 
 
-@tool("model", "The developer's main question for every weather year: cuts (hours, MWh, when), what homes cover, "
-      "what's left, cost each way, the range across years, and the cost of waiting.", changes=CHANGES)
-def case_answer(s, changes=None):
-    a = s.a(changes)
-    return {**analysis.summarize(model.case(a), a), "data": analysis.data_note()}
+@tool("projects", "SAVE new input values to a project (a fact the user states, or a researched figure they accept). "
+      "For a hypothetical, use compare instead.", ["project_id", "changes"], project_id=PID, changes=CHANGES,
+      source={"type": "string", "description": "where the value came from, in a few words"})
+def set_inputs(s, project_id, changes, source="told in chat"):
+    before = engine.headline(project_id)
+    projects.set_inputs(project_id, changes, "research" if "http" in source else "entered", source)
+    s.ui.append({"changed": project_id})
+    recheck.recheck(project_id)
+    return {"saved": changes, "before": before, "after": engine.headline(project_id)}
 
 
-@tool("model", "What if: before and after changing assumptions on the case, per weather year, including NPV. "
-      "Doesn't change the app.", ["changes"], changes=CHANGES)
-def what_if(s, changes):
-    return analysis.compare(s.a(), s.a(changes))
+@tool("projects", "SAVE flexible shares (0 to 1) for home devices, e.g. {\"cooling\": 0.4}.", ["project_id", "shares"],
+      project_id=PID, shares=O)
+def set_devices(s, project_id, shares):
+    before = engine.headline(project_id)
+    projects.set_devices(project_id, shares)
+    s.ui.append({"changed": project_id})
+    return {"saved": shares, "before": before, "after": engine.headline(project_id)}
 
 
-@tool("model", "Money: NPV of connecting now minus waiting, cost per MWh run, NPV by discount rate and by margin, and "
-      "the whole project when capex_usd_per_mw is given. For the case, or for a sim_* table.", table=S, changes=CHANGES)
-def money(s, table="hours", changes=None):
-    a = s.a(changes)
-    return analysis.value(s.ws.frame(table, a), a)
+@tool("projects", "Add a note to a project (the user's context, a decision, a source).", ["project_id", "text"],
+      project_id=PID, text=S)
+def add_note(s, project_id, text):
+    projects.add_note(project_id, text)
+    s.ui.append({"changed": project_id})
+    return {"noted": text}
 
 
-@tool("model", "Run the flexible-connection rules on ANY hourly load series (an upload or saved table) and answer the "
-      "case's question for it. Profile it first to pick columns, units and time convention. Saves a sim_* table.",
-      ["table", "time_column", "load_column"], table=S, time_column=S, load_column=S, year=I,
-      scale={"type": "number", "description": "multiply the load into MW, e.g. 0.001 for kW"},
-      time_is={"type": "string", "enum": ["start", "end"], "description": "timestamp marks the start or end of its hour"},
-      limit_mw={"type": "number", "description": "default: the series' peak - headroom_mw"},
-      flex_column={"type": "string", "description": "MW homes could turn down each hour; default: the case's program"},
-      changes=CHANGES)
-def simulate_load(s, table, time_column, load_column, changes=None, **options):
-    return s.ws.simulate(table, time_column, load_column, s.a(changes), **options)
+# ---- data -----------------------------------------------------------------------------------------------------------
+@tool("data", "The fetchers (fixed public sources, no AI): kind='zones' lists EIA-930 zones matching `value`; "
+      "'place' finds coordinates and time zone; 'zone_load' summarises a zone's hourly load 2022-2025.", ["kind"],
+      kind={"type": "string", "enum": ["zones", "place", "zone_load"]}, value=S)
+def fetch(s, kind, value=""):
+    if kind == "zones":
+        v = value.lower().replace("ercot", "erco").replace("new york", "nyis")
+        return {"zones": [{"code": z, "name": sources.zone_name(z)} for z in sources.zones()
+                          if not v or v in z.lower() or v in sources.zone_name(z).lower()][:40]}
+    if kind == "place":
+        return sources.geocode(value)
+    df = sources.zone_load(value, s.project_id)
+    y = df.groupby(df.utc.dt.year).zone_mw
+    return {"zone": value, "name": sources.zone_name(value), "peak_mw_by_year": y.max().round().to_dict(),
+            "average_mw_by_year": y.mean().round().to_dict()}
 
 
-# ---- app ----------------------------------------------------------------------------------------------------------------
-@tool("app", "The developer says a number IS different: change the app's assumptions (null = back to the case's "
-      "value). The side panel updates and later answers use it. For a hypothetical, use what_if.", ["changes"],
-      changes=CHANGES)
-def set_assumptions(s, changes):
-    new = {k: v for k, v in {**s.current, **changes}.items() if v is not None}
-    model.assumptions(**new)                                              # refuses unknown names
-    out = analysis.compare(s.a(), model.assumptions(**new))
-    s.current = new
-    s.ui.append({"set": new})
-    return out
+@tool("data", "The research agent: searches the web (and reads text the user pasted) for facts no fixed source has: "
+      "a utility's limit or terms, a zone's residential share, a home program's size, prices. Returns findings with "
+      "sources and suggested input values. Nothing is saved: show the user, then set_inputs if they agree.",
+      ["question"], question=S, context={"type": "string", "description": "pasted text or the project's situation"})
+def research(s, question, context=""):
+    from . import agent
+    return agent.research(question, context, s.project_id)
 
 
-@tool("app", "Draw a chart in the chat from one SELECT: kind line or bar, an x column and one or more y columns.",
-      ["title", "sql", "kind", "x", "y"], title=S, sql=S, kind={"type": "string", "enum": ["line", "bar"]}, x=S,
-      y={"type": "array", "items": S}, changes=CHANGES)
-def chart(s, title, sql, kind, x, y, changes=None):
-    df = s.ws.sql(sql, s.a(changes))
-    missing = [c for c in [x, *y] if c not in df.columns]
+@tool("data", "The semantic layer for home loads: match column names (from an upload or a partner like Bijli) to known "
+      "devices. Unmatched names come back empty: propose a device or a new one with a flexible share.", ["names"],
+      names={"type": "array", "items": {"type": "string"}})
+def map_columns(s, names):
+    return {"matches": {n: schema.match_device(n) for n in names},
+            "devices": {k: {"label": v[0], "flexible_share": v[1], "other_names": v[2]} for k, v in schema.DEVICES.items()}}
+
+
+@tool("data", "Read-only SQL (DuckDB) on a project. Tables: hours (every hour of every weather year; columns from "
+      "project_info) and years (one row per weather year: cut_hours, cut_mwh, homes_mwh, left_mwh, backup_mwh, "
+      "paused_mwh, cost_homes, cost_backup, cost_paused, cost_year, grid_bill, event_cut_hours, cut_days, peak_cut_mw, "
+      "heat_wave_days, cold_snap_days, mwh_run). Aggregate; at most 200 rows come back.", ["project_id", "sql"],
+      project_id=PID, sql=S)
+def query(s, project_id, sql):
+    if not sql.lstrip().lower().startswith(("select", "with")):
+        return {"error": "only SELECT queries"}
+    r = engine.run(project_id)
+    con = duckdb.connect(config={"enable_external_access": False})
+    con.register("hours", engine.table(r))
+    con.register("years", r["summary"])
+    con.execute("SET lock_configuration = true")
+    df = con.execute(sql).df()
+    return {"rows": json.loads(df.head(200).to_json(orient="records", date_format="iso")), "row_count": len(df)}
+
+
+# ---- engine ---------------------------------------------------------------------------------------------------------
+@tool("engine", "The case's question for a project: hours and MWh cut and when, what homes cover, what's left, the "
+      "cheapest cover, cost per year and NPV vs waiting. Typical weather year with the range over 51 years; also "
+      "the 1-in-10 bad and worst years, months with cuts, and the biggest cut days.", ["project_id"], project_id=PID,
+      weather_year={"type": "integer", "description": "optional: details for this weather year"})
+def answer(s, project_id, weather_year=None):
+    h, r = engine.headline(project_id), engine.run(project_id)
+    sm = r["summary"].set_index("weather_year")
+    y = weather_year or h["picks"]["typical"]
+    i = r["years"].index(y)
+    cut = r["cols"]["cut_mw"][i]
+    months = engine.table(r, [y]).assign(m=lambda d: d.time.dt.strftime("%b")).groupby("m", sort=False).cut_mw
+    days = cut.sum(-1).argsort()[::-1][:5]
+    return {**h, "years_compared": sm.loc[list(h["picks"].values()), ["cut_hours", "cut_mwh", "homes_mwh", "left_mwh",
+                                                                       "cost_year"]].reset_index().to_dict("records"),
+            "detail_year": y, "cut_hours_by_month": {m: int((v > 0).sum()) for m, v in months if (v > 0).any()},
+            "biggest_cut_days": [{"date": str(r["cal"][d * 24].date()), "cut_mwh": round(float(cut[d].sum())),
+                                  "hours": int((cut[d] > 0).sum())} for d in days if cut[d].sum() > 0],
+            "cheapest_cover": "backup" if r["a"]["backup_cost"] < r["a"]["pause_cost"] else "pausing"}
+
+
+@tool("engine", "What-if: before and after a change to the inputs, nothing saved.", ["project_id", "changes"],
+      project_id=PID, changes=CHANGES)
+def compare(s, project_id, changes):
+    return {"changes": changes, "before": engine.headline(project_id), "after": engine.headline(project_id, changes)}
+
+
+@tool("engine", "Stress test beyond the weather on record: every heat wave hotter_f °F hotter and longer_days longer, "
+      "growth_years more years of load growth, plus any input changes. Before and after over all 51 weather years.",
+      ["project_id"], project_id=PID, hotter_f=N, longer_days={"type": "integer"},
+      growth_years={"type": "integer"}, changes=CHANGES)
+def stress_test(s, project_id, hotter_f=0, longer_days=0, growth_years=0, changes=None):
+    st = dict(hotter_f=float(hotter_f), longer_days=int(longer_days), growth_years=int(growth_years))
+    return {"stress": st, "changes": changes or {}, "before": engine.headline(project_id),
+            "after": engine.headline(project_id, changes, **st)}
+
+
+# ---- show -----------------------------------------------------------------------------------------------------------
+@tool("show", "Draw a chart in the chat from a query on a project.", ["project_id", "sql", "x", "y", "title"],
+      project_id=PID, sql=S, x=S, y={"type": "array", "items": {"type": "string"}}, title=S,
+      kind={"type": "string", "enum": ["bar", "line", "area"]})
+def chart(s, project_id, sql, x, y, title, kind="bar"):
+    out = query(s, project_id, sql.replace("LIMIT 200", "") if "limit" in sql.lower() else sql)
+    if "error" in out:
+        return out
+    missing = [c for c in [x, *y] if out["rows"] and c not in out["rows"][0]]
     if missing:
-        raise KeyError(f"the query has no column {missing}; it returns {list(df.columns)}")
-    s.ui.append({"chart": {"title": title, "kind": kind, "x": x, "y": y, "data": df.head(5000).to_dict("list")}})
-    return {"drawn": title, "rows": len(df)}
+        return {"error": f"columns {missing} not in the query result"}
+    s.ui.append({"chart": {"title": title, "kind": kind, "x": x, "y": y, "data": out["rows"]}})
+    return {"drawn": title, "points": len(out["rows"])}
+
+
+# ---- know-how -------------------------------------------------------------------------------------------------------
+@tool("know-how", "Read a skill: step-by-step know-how. Skills: " + ", ".join(
+    f"{f.stem} ({f.read_text().splitlines()[0].lstrip('# ')})" for f in sorted(SKILLS.glob("*.md"))), ["name"], name=S)
+def read_skill(s, name):
+    f = SKILLS / f"{name}.md"
+    return {"skill": f.read_text()} if f.exists() else {"error": f"no skill '{name}'"}
