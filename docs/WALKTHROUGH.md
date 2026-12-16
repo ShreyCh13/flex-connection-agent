@@ -26,7 +26,7 @@ Think of a giant spreadsheet. Each row is one hour. The columns, left to right, 
 | Zone load, temperature | How much power the zone used, how hot or cold it was | Real: EIA-930 and weather reanalysis |
 | Weather event | Was this hour inside a heat wave or a cold snap? | Worked out from temperature |
 | Homes' share of zone load | What % of the zone's power homes used this hour (higher on hot afternoons) | Modeled from the weather |
-| Home load by device | Air conditioning, electric heating, water heaters, EV chargers, everything else | Modeled, or uploaded (Bijli's slot) |
+| Home load by device | Air conditioning, electric heating, water heaters, EV chargers, everything else | Modeled, or uploaded (Bidgely's slot) |
 | What homes can turn down | Each device's load × its flexible share (0 to 1) × enrolled homes | The flexible shares are editable |
 | Site load, zone limit, cut | What the data center wants; the ceiling; how far over the ceiling | The case |
 | Where the site's load came from | Grid under the limit + grid room made by homes + backup + paused, always adding up to the site | The rules |
@@ -43,7 +43,7 @@ how flexible it is.
 Each input can arrive four ways, and the app remembers which one, shown as a small coloured label next to it:
 - **Fetched** by plain code from a fixed public source: zone load (EIA-930, 83 zones), 51 years of hourly temperature.
   No AI here, because a fixed source doesn't need judgment.
-- **Uploaded**: your own zone load, or home device data (this is where a partner like Bijli plugs in).
+- **Uploaded**: your own zone load, or home device data (this is where a partner like Bidgely plugs in).
 - **Researched**: the research agent searches the web for figures no fixed source has, like a utility's limit or a
   zone's residential share. It returns findings with links, and suggests a value only when a source supports it.
   Nothing is saved until you click.
@@ -130,7 +130,7 @@ it *knows how to do*: a short written procedure it reads when relevant (`agents/
   build-next list.
 - **Why isn't the power bill in the comparison?** The $600 pausing cost is taken as margin after paying for power, so
   each MWh run earns $600 net. The bill is shown for context.
-- **Where does Bijli fit?** The home device data and the flexible shares. Upload it and the device matching maps the
+- **Where does Bidgely fit?** The home device data and the flexible shares. Upload it and the device matching maps the
   names; the modeled homes are replaced.
 
 ## 6. Files

@@ -115,7 +115,7 @@ def research_button(pid, which, key, label):
 
 
 def homes_upload(pid, key):
-    """Home device data (Bijli's slot, or your own): each column is matched to a device by its name."""
+    """Home device data (Bidgely's slot, or your own): each column is matched to a device by its name."""
     f = st.file_uploader("A time column and one column per device, in MW or kW. Names like HVAC_Cooling_kW or "
                          "Space_Heat are matched for you; new ones become new devices.", type=FILE_TYPES, key=f"{key}_f")
     if not f:
@@ -228,7 +228,7 @@ def cards(pid, key):
             projects.set_devices(pid, dict(zip(ed.key, ed["flexible share"])))
             recheck.recheck(pid)
             st.rerun()
-        up, rs = st.tabs(["Upload device data (Bijli's slot)", "Research the homes' share"])
+        up, rs = st.tabs(["Upload device data (Bidgely's slot)", "Research the homes' share"])
         with up:
             homes_upload(pid, f"{key}_hu")
             if hf and st.button("Back to the modeled homes", key=f"{key}_hd"):

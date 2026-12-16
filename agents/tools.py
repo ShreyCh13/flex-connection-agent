@@ -136,7 +136,7 @@ def research(s, question, context=""):
     return research_agent(question, context, s.project_id)
 
 
-@tool("data", "The semantic layer for home loads: match column names (from an upload or a partner like Bijli) to known "
+@tool("data", "The semantic layer for home loads: match column names (from an upload or a partner like Bidgely) to known "
       "devices. Unmatched names come back empty: propose a device or a new one with a flexible share.", ["names"],
       names={"type": "array", "items": {"type": "string"}})
 def map_columns(s, names):
