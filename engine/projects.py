@@ -13,7 +13,7 @@ import uuid
 
 import pandas as pd
 
-from . import REFERENCE, database, dictionary, fetchers
+from . import REFERENCE, database, dictionary, fetchers, parser
 
 CASE = "the case"
 CASE_INPUTS = ("dc_mw", "headroom_mw", "wait_years", "home_cap_mw", "home_hours", "home_cost", "backup_cost", "pause_cost")
@@ -199,7 +199,8 @@ def drop_series(pid, name):
 # ---- proposals: what the AI wants to change, waiting for a person ----------------------------------------------------
 KINDS = {"inputs": "Change inputs", "reset": "Put inputs back to the case", "devices": "Change flexible shares",
          "zone": "Switch the zone", "place": "Fetch weather for another place", "note": "Add a note",
-         "back_to_model": "Go back to the modeled series"}
+         "back_to_model": "Go back to the modeled series", "series": "Use an uploaded series",
+         "homes": "Use uploaded home device data"}
 
 
 def _validate(pid, kind, payload):
@@ -212,6 +213,24 @@ def _validate(pid, kind, payload):
         raise ValueError(f"no EIA-930 zone '{payload['zone']}'")
     elif kind == "place":
         payload["found"] = fetchers.geocode(payload["place"])          # shown on the card before anything is fetched
+    elif kind == "series":                                             # a series staged from a chat upload
+        _, meta = parser.staged(payload["staged"])
+        if meta["kind"] not in SERIES:
+            raise ValueError(f"staged series {payload['staged']} is {meta['kind']}; use kind='homes' for home devices")
+        payload.update(series=meta["kind"], file=meta["file"], hours=meta["checks"]["hours"])
+    elif kind == "homes":
+        _, meta = parser.staged(payload["staged"], "homes")
+        unknown = [c for c in payload.get("mapping", {}) if c not in meta["columns"]]
+        if unknown or not payload.get("mapping"):
+            raise ValueError(f"mapping must name the staged columns {meta['columns']}, each -> a device or ''")
+        if any(not 0 <= float(v) <= 1 for v in payload.get("shares", {}).values()):
+            raise ValueError("a flexible share must be between 0 and 1: homes can't turn down more than they use")
+        from . import calculate
+        ref, df = calculate.run(pid)["ref"], parser.staged(payload["staged"], "homes")[0]
+        if (df.utc.dt.year == ref).sum() < 720:
+            raise ValueError(f"the home loads have {(df.utc.dt.year == ref).sum()} hours in {ref}, the zone load's latest "
+                             "year; at least 30 days of it are needed to line the two up hour by hour")
+        payload["file"] = meta["file"]
 
 
 def propose(pid, kind, payload, source, by="analyst", evidence=None):
@@ -242,7 +261,11 @@ def apply(pid, prop_id, payload=None):
     {"inputs": lambda: set_inputs(pid, payload, how, src), "reset": lambda: reset_inputs(pid, payload),
      "devices": lambda: set_devices(pid, payload), "zone": lambda: fetch_zone(pid, payload["zone"]),
      "place": lambda: fetch_weather(pid, payload["place"]), "note": lambda: add_note(pid, payload["text"]),
-     "back_to_model": lambda: [drop_series(pid, n) for n in payload]}[kind]()
+     "back_to_model": lambda: [drop_series(pid, n) for n in payload],
+     "series": lambda: put_series(pid, payload["series"], parser.staged(payload["staged"], payload["series"])[0],
+                                  f"uploaded {payload['file']}"),
+     "homes": lambda: put_homes(pid, parser.staged(payload["staged"], "homes")[0], payload["mapping"],
+                                payload.get("shares", {}), f"uploaded {payload['file']}")}[kind]()
     discard(pid, prop_id)
     problems = []
     if kind == "inputs":                                  # the after-save check: is each new value the one in use?

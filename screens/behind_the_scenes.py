@@ -44,7 +44,7 @@ with fb:
                  hide_index=True, width="stretch")
 
 with activity:
-    kind = st.segmented_control("Show", ["agent", "proposal", "research", "fetch", "lessons"], default="agent")
+    kind = st.segmented_control("Show", ["agent", "proposal", "research", "fetch", "upload", "lessons"], default="agent")
     for x in database.logs(kind or "agent", 60):
         with st.expander(f"{x['created'][:16]} · {x['summary'][:140]}"):
             st.json(x["detail"], expanded=False)

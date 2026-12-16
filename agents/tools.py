@@ -4,6 +4,7 @@ sees is built from these definitions.
 
   projects  list_projects · project_info · create_project · propose_change (a person applies it)
   data      fetch · research · map_columns · query
+  files     read_file · stage_series (files dropped in the chat; the skill data_parser says how)
   engine    answer · compare · stress_test
   show      chart
   know-how  read_skill
@@ -15,7 +16,7 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 
-from engine import calculate, database, dictionary, fetchers, projects
+from engine import calculate, database, dictionary, fetchers, parser, projects
 from . import recheck
 from .research import research as research_agent
 
@@ -81,12 +82,18 @@ def project_info(s, project_id):
             "heat_wave_threshold_f": round(r["hot_f"], 1), "cold_snap_threshold_f": round(r["cold_f"], 1)}
 
 
-@tool("projects", "Create a project: finds the place, fetches zone load (EIA-930) and 51 years of temperature, assumes "
-      "the case's inputs. Use fetch(kind='zones') first to find the zone code.", ["name", "place", "zone"],
-      name=S, place={"type": "string", "description": "a city, e.g. 'Dallas, Texas'"},
-      zone={"type": "string", "description": "EIA-930 zone code, e.g. ERCO-NCEN"}, site_mw=N, notes=S)
-def create_project(s, name, place, zone, site_mw=200, notes=""):
-    p = projects.create(name, place, zone, site_mw, notes=notes)
+@tool("projects", "Create a project: finds the place, fetches 51 years of temperature, and takes zone load from EIA-930 "
+      "(zone, found with fetch(kind='zones')) OR from an uploaded file (zone_load_staged, from stage_series). Assumes "
+      "the case's inputs.", ["name", "place"],
+      name=S, place={"type": "string", "description": "a city, e.g. 'Dallas, Texas' (for the weather)"},
+      zone={"type": "string", "description": "EIA-930 zone code, e.g. ERCO-NCEN"},
+      zone_load_staged={"type": "string", "description": "id of a staged zone_load series (instead of zone)"},
+      site_mw=N, notes=S)
+def create_project(s, name, place, zone=None, zone_load_staged=None, site_mw=200, notes=""):
+    if bool(zone) == bool(zone_load_staged):
+        return {"error": "give either zone (EIA-930) or zone_load_staged (an uploaded series), not both or neither"}
+    load = parser.staged(zone_load_staged, "zone_load")[0] if zone_load_staged else None
+    p = projects.create(name, place, zone, site_mw, load=load, notes=notes)
     s.project_id = p["id"]
     s.ui.append({"changed": p["id"]})
     recheck.recheck(p["id"])
@@ -97,7 +104,9 @@ def create_project(s, name, place, zone, site_mw=200, notes=""):
       "applies it (maybe after editing), or discards it. kind='inputs' payload {input: value} (a fact the user states, "
       "or a researched figure, with its source); 'reset' payload [inputs] (back to the case); 'devices' payload "
       "{device: share 0-1}; 'zone' payload {zone: EIA-930 code}; 'place' payload {place: 'City, State'} (US only); "
-      "'note' payload {text} (only what the user said); 'back_to_model' payload ['site_load'|'grid_price'|'homes']. "
+      "'note' payload {text} (only what the user said or a file says); 'back_to_model' payload ['site_load'|'grid_price'|"
+      "'homes']; 'series' payload {staged: id} (an uploaded zone_load, temperature, site_load or grid_price, from "
+      "stage_series); 'homes' payload {staged: id, mapping: {column: device or ''}, shares: {new device: 0-1}}. "
       "Values out of range are refused with the reason. For a hypothetical, use compare instead.",
       ["project_id", "kind", "payload", "source"], project_id=PID,
       kind={"type": "string", "enum": list(projects.KINDS)}, payload={"type": ["object", "array"]},
@@ -172,6 +181,35 @@ def query(s, sql, project_id=None):
     con.execute("SET lock_configuration = true")
     df = con.execute(sql).df()
     return {"rows": json.loads(df.head(200).to_json(orient="records", date_format="iso")), "row_count": len(df)}
+
+
+# ---- files ----------------------------------------------------------------------------------------------------------
+@tool("files", "Read a file the user dropped in the chat. A table: rows, each column's type, range and gaps, the time "
+      "column, clock hints (an offset in the text, 'Central', 'hour starting', kW), first rows, device names matched. "
+      "A document (PDF, Word, email, text): its text, page by page (use start to read on). No file: what's uploaded "
+      "and staged.", [], file=S, sheet={"type": "string", "description": "Excel: which sheet"},
+      skip_rows={"type": "integer", "description": "title lines above the header"},
+      start={"type": "integer", "description": "documents: character to read from"})
+def read_file(s, file=None, sheet=None, skip_rows=0, start=0):
+    return parser.read(file, sheet, skip_rows, start) if file else parser.inbox()
+
+
+@tool("files", "Turn a table into a clean hourly series the app can use: UTC, hour ending, MW (or °F, $/MWh), with "
+      "checks (hours, full years, gaps, negatives, spikes). Nothing changes in any project: the staged id is then "
+      "used by create_project(zone_load_staged) or propose_change(kind='series' or 'homes'). Say every choice you made "
+      "(column, unit, clock) in your answer.", ["file", "kind", "value_columns"], file=S,
+      kind={"type": "string", "enum": list(parser.KINDS)},
+      value_columns={"type": "array", "items": {"type": "string"}, "description": "one column, or for homes one per device"},
+      time_column=S, unit={"type": "string", "enum": list(parser.UNITS)},
+      utc_offset_hours={"type": "number", "description": "the file's clock vs UTC, standard time (Eastern -5, Central -6, "
+                        "Mountain -7, Pacific -8). Ignored if the times carry an offset"},
+      hour_starting={"type": "boolean", "description": "true if each time marks the START of its hour"},
+      hour_column={"type": "string", "description": "if the hour is in its own column (1-24 or 0-23)"},
+      sheet=S, skip_rows={"type": "integer"})
+def stage_series(s, file, kind, value_columns, time_column=None, unit="MW", utc_offset_hours=0, hour_starting=False,
+                 hour_column=None, sheet=None, skip_rows=0):
+    return parser.stage(file, kind, value_columns, time_column, unit, utc_offset_hours, hour_starting, sheet, skip_rows,
+                        hour_column)
 
 
 # ---- engine ---------------------------------------------------------------------------------------------------------

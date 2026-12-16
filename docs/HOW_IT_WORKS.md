@@ -23,7 +23,7 @@ flowchart LR
     subgraph A["agents/ · the AI"]
         direction TB
         AN["Analyst<br/>(the chatbot loop)"]
-        T["13 tools"]
+        T["15 tools"]
         R["Research agent"]
         L["Lessons agent"]
     end
@@ -301,24 +301,26 @@ flowchart LR
     YOU -- approved --> PROMPT["Added to the analyst's<br/>instructions on every run"]
     CHANGE["Any change to a project"] --> RC["Recheck: a second,<br/>plain calculation"]
     RC -- agrees or not --> LOGS
-    CODE["Run by hand<br/>before a push"] --> EV["Evals: 31 checks<br/>+ 8 live questions"]
+    CODE["Run by hand<br/>before a push"] --> EV["Evals: 37 checks<br/>+ 9 live questions"]
     EV --> LOGS
 ```
 
 ---
 
-## 5. The analyst's 13 tools
+## 5. The analyst's 15 tools
 
 | Group | Tool | What it does | Changes anything? |
 |---|---|---|---|
 | projects | `list_projects` | Every project with its headline numbers | No |
 | | `project_info` | One project's inputs and their sources, devices, notes, columns, fit quality | No |
-| | `create_project` | Finds a US place, fetches zone load and 51 years of weather, sets the case's values | Creates a project |
-| | `propose_change` | Suggests a change: inputs, back to the case, flexible shares, zone, city, note, back to the model | **Proposes only** |
+| | `create_project` | Finds a US place, fetches 51 years of weather, takes zone load from EIA-930 or a file dropped in the chat, sets the case's values | Creates a project |
+| | `propose_change` | Suggests a change: inputs, back to the case, flexible shares, zone, city, note, back to the model, an uploaded series, uploaded home devices | **Proposes only** |
 | data | `fetch` | Lists zones, finds a place, summarises a zone's load | No |
 | | `research` | The research agent: web search with sources | No |
 | | `map_columns` | Matches uploaded device names to known devices | No |
 | | `query` | Read-only SQL on one project, or across all projects | No |
+| files | `read_file` | Reads a file dropped in the chat: a table's columns, time column, clock and unit hints; a document's text, page by page | No |
+| | `stage_series` | Turns a table into a clean hourly series (UTC, hour ending, MW) with checks; it waits in the inbox until used | No |
 | engine | `answer` | The case's question: cuts, homes, what's left, cost, NPV | No |
 | | `compare` | A what-if, before and after | No |
 | | `stress_test` | Hotter or longer heat waves, more growth, a lower limit | No |
@@ -349,7 +351,7 @@ flowchart LR
 | File | What it does | Key parts |
 |---|---|---|
 | `analyst.py` | The chatbot loop | `run` (the loop, up to 14 steps) · `check` (the number check) |
-| `tools.py` | The 13 tools, each defined once; the list Claude sees is built from them | the `tool` decorator, one function per tool |
+| `tools.py` | The 15 tools, each defined once; the list Claude sees is built from them | the `tool` decorator, one function per tool |
 | `prompts.py` | The three agents' instructions, side by side | `ANALYST`, `RESEARCH`, `LESSONS` |
 | `calls.py` | The one place that talks to Claude | `ask_claude` (model, effort, fallback) · `load_key` |
 | `research.py` | The research agent | `research` → findings, a suggested value, caveats |

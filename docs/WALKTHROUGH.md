@@ -76,7 +76,7 @@ makes a bad year bad, and what if it gets worse than anything on record.
 
 | Agent | Its job | How it's kept honest |
 |---|---|---|
-| **Analyst** | Answers questions, sets up projects, runs what-ifs and stress tests, draws charts. 13 tools | Every number it writes must appear in a tool's output; if not, the answer goes back once. No verdicts |
+| **Analyst** | Answers questions, sets up projects, runs what-ifs and stress tests, draws charts, reads files dropped in the chat. 15 tools | Every number it writes must appear in a tool's output; if not, the answer goes back once. No verdicts |
 | **Research** | Finds figures with sources | Suggests a value only with a source; you approve |
 | **Lessons** | Reads thumbs-down answers, comments, failed checks and errors; proposes lessons | You approve each lesson; approved ones join the analyst's instructions |
 
@@ -89,7 +89,7 @@ it *knows how to do*: a short written procedure it reads when relevant (`agents/
 **Evals:**
 - An **independent recheck** recalculates the headline numbers a second, plain way after every change. It runs
   out of sight.
-- `agents/evals.py` holds 31 offline checks and 8 live questions, run by hand before a push (not automatic yet). The offline checks cover: the rules hold every hour; levers
+- `agents/evals.py` holds 37 offline checks and 9 live questions, run by hand before a push (not automatic yet). The offline checks cover: the rules hold every hour; levers
   move the right way; NPV matches a hand calculation; device names map correctly; memory survives a round trip; and the
   agent loop recovers from errors. The live questions cover: the right tool for each kind of question, no verdicts, and
   every number traced.
@@ -120,7 +120,7 @@ it *knows how to do*: a short written procedure it reads when relevant (`agents/
    click Apply and watch the numbers move, then Undo it from the History list.
 5. **New project (60 s).** Ashburn, Dominion zone: created in seconds. Research the residential share and show that it
    cites sources and refuses to guess.
-6. **Behind the scenes (30 s).** The recheck agrees; 31 checks pass; a thumbs-down becomes a proposed lesson.
+6. **Behind the scenes (30 s).** The recheck agrees; 37 checks pass; a thumbs-down becomes a proposed lesson.
 
 ## 5. Likely questions
 

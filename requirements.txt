@@ -9,3 +9,4 @@ psycopg2-binary>=2.9
 pyarrow>=15
 openpyxl>=3.1          # Excel uploads
 xlrd>=2.0              # old .xls uploads and data/reference/fetch_prices.py
+pypdf>=4.0            # PDFs dropped in the chat

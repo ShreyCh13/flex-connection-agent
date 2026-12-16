@@ -12,7 +12,7 @@ from pathlib import Path
 import streamlit as st
 
 # A host that keeps old code in memory after a git pull (Streamlit Cloud) gets the new code here, in dependency order.
-for name in ("engine", "engine.dictionary", "engine.database", "engine.fetchers", "engine.calculate", "engine.projects",
+for name in ("engine", "engine.dictionary", "engine.database", "engine.fetchers", "engine.calculate", "engine.parser", "engine.projects",
              "agents.calls", "agents.prompts", "agents.lessons", "agents.research", "agents.recheck", "agents.tools",
              "agents.analyst", "screens.widgets", "screens.data_panel"):
     mod = sys.modules.get(name)

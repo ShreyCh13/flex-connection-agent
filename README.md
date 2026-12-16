@@ -21,7 +21,7 @@ you can talk to. It shows the numbers and their sources; the developer decides.
 | **The answer** | Hours and MWh cut and when, what homes cover, what's left for backup or pausing, the cost per year, and the value of connecting now against waiting (NPV). Every number has a "?" that explains it |
 | **Weather risk in plain words** | A typical year, a bad year (1 in 10) and the worst year on record, from 51 years of real weather; what makes bad years bad (heat waves); and what if it gets worse than anything on record |
 | **Data with its sources** | One card per data series (zone load, weather, homes by device, site load, grid price), each saying where it came from, with Fetch, Upload and Research |
-| **An analyst to talk to** | A chat panel on the right of every page. It answers, runs what-ifs and stress tests, sets up projects and researches figures. Anything it wants to change waits for you to **Apply**, **Edit** or **Discard** |
+| **An analyst to talk to** | A chat panel on the right of every page. It answers, runs what-ifs and stress tests, sets up projects and researches figures. Drop files in it (a zone's load, home devices, a site plan, prices, a utility letter as PDF, Word, email or text) and it reads them, cleans the tables into hourly series with checks, and sets up a project or proposes the changes. Anything it wants to change waits for you to **Apply**, **Edit** or **Discard** |
 | **Everything downloadable** | Results for each weather year and the full hourly table, as CSV |
 
 ---
@@ -40,11 +40,11 @@ flowchart TB
         BID["Bidgely feed<br/>not connected"]
         TAB["Hourly table<br/>2025 metered + 50 years fitted"]
         PRICE["Grid price<br/>modeled from load"]
-        UP["Your uploads<br/>load, homes, price"]
+        UP["Your uploads<br/>screens or the chat"]
     end
     subgraph A["2 · Agents"]
         direction LR
-        ORCH["Analyst<br/>Claude + 13 tools"]
+        ORCH["Analyst<br/>Claude + 15 tools"]
         RES["Research agent<br/>live web search"]
         FET["Fetchers<br/>plain code"]
         GR["Guardrails<br/>propose · apply · undo"]
@@ -71,7 +71,7 @@ flowchart TB
 | | Real and working | Real, but narrower than it sounds | Modeled or not connected |
 |---|---|---|---|
 | **Data** | Weather, pulled live from Open-Meteo (1975–2025) | Zone load is real EIA-930, read from a file saved in the repo (83 zones, 2022–2025), not pulled live. Only 2025 is metered load; the other 50 years are rebuilt from weather | Home devices and flexible shares (modeled); grid price (modeled unless uploaded); site load (flat 200 MW unless uploaded); Bidgely (an upload slot, tested only with a simulated sample file) |
-| **Agents** | The analyst and its 13 tools; the research agent; propose → apply → undo; the number check; the recheck after every change | Fetchers are plain code, not AI. The lessons agent runs when you click its button. The evals run when I run them, not on every push | A lasting online database: the code supports Postgres, but none is connected, so the public app forgets projects and chats when it restarts |
+| **Agents** | The analyst and its 15 tools (files dropped in the chat included); the research agent; propose → apply → undo; the number check; the recheck after every change | Fetchers are plain code, not AI. The lessons agent runs when you click its button. The evals run when I run them, not on every push | A lasting online database: the code supports Postgres, but none is connected, so the public app forgets projects and chats when it restarts |
 | **Screens** | Projects, a project (four tabs), the analyst panel, Behind the scenes, CSV downloads | | |
 
 ---
@@ -90,7 +90,7 @@ flowchart LR
     subgraph A["agents/ · the AI"]
         direction TB
         AN["Analyst"]
-        T["13 tools"]
+        T["15 tools"]
         R["Research agent"]
         L["Lessons agent"]
     end
@@ -139,7 +139,7 @@ from proposal to undo, research, learning), the database, and a file-by-file wal
 | Folder | What's in it | Start with |
 |---|---|---|
 | [`screens/`](screens/) | What you see: one file per page, plus the shared pieces | `project.py` |
-| [`agents/`](agents/) | The AI: the analyst, its 13 tools and skills, the research agent, the lessons loop, the checks | `analyst.py` |
+| [`agents/`](agents/) | The AI: the analyst, its 15 tools and skills, the research agent, the lessons loop, the checks | `analyst.py` |
 | [`engine/`](engine/) | The machinery, no AI: fetches public data, saves changes, calculates every number | `calculate.py` |
 | [`data/`](data/) | Data only: **the database** ([`data/database/`](data/database/)), public datasets, sample files to upload | `database/README.md` |
 | [`docs/`](docs/) | How it works in detail, and the walkthrough | `HOW_IT_WORKS.md` |
@@ -160,7 +160,7 @@ from proposal to undo, research, learning), the database, and a file-by-file wal
 | **Places checked** | City lookups are US-only and shown before anything is fetched; a project whose load doesn't follow its weather gets a warning |
 | **Bounded** | No running code; at most 14 steps per question; limited web searches; a question cap per visitor online |
 | **Rechecked** | A second calculation rechecks the numbers after every change, automatically |
-| **Tested** | 31 offline checks and 8 live questions in `agents/evals.py`. They run when started by hand (`python -m agents.evals`), not automatically on each push |
+| **Tested** | 37 offline checks and 9 live questions in `agents/evals.py`. They run when started by hand (`python -m agents.evals`), not automatically on each push |
 
 ---
 

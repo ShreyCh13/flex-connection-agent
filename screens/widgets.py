@@ -12,7 +12,7 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 from agents import analyst, recheck, tools
-from engine import calculate, database, dictionary, fetchers, projects
+from engine import calculate, database, dictionary, fetchers, parser, projects
 
 PART_COLORS = {"grid_fits_mw": "#CBD5E1", "grid_homes_mw": "#0F766E", "backup_mw": "#F59E0B", "paused_mw": "#7C3AED"}
 INK, SOFT = "#334155", "#94A3B8"
@@ -177,7 +177,8 @@ STEP_WORDS = {"thinking": "reading the question", "answer": "working out the cas
               "change_data": "fetching new data", "set_inputs": "saving inputs", "reset_inputs": "resetting inputs",
               "set_devices": "saving flexible shares", "project_info": "reading the project", "list_projects": "looking at projects",
               "fetch": "fetching", "read_skill": "reading its know-how", "map_columns": "matching device names",
-              "add_note": "saving a note", "number check": "checking every number against the data"}
+              "add_note": "saving a note", "number check": "checking every number against the data",
+              "read_file": "reading your file", "stage_series": "cleaning it into an hourly series and checking it"}
 
 
 @contextmanager
@@ -233,6 +234,15 @@ def proposals(pids, key):
                     st.markdown(f"- Zone: {p['zone_name']} → **{fetchers.zone_name(pay['zone'])}**")
                 elif k == "note":
                     st.markdown(f"- “{pay['text']}”")
+                elif k == "series":
+                    st.markdown(f"- {pay['series'].replace('_', ' ').capitalize()} from **{pay['file']}** "
+                                f"({pay['hours']:,} hours) instead of the current one")
+                elif k == "homes":
+                    used = {c: d for c, d in pay["mapping"].items() if d}
+                    st.markdown(f"- Home loads by device from **{pay['file']}**: " + ", ".join(
+                        f"{c} → {dictionary.device_label(d)}" for c, d in used.items())
+                        + "".join(f"  \n- New device {dictionary.device_label(d)}: flexible share **{float(v):.2f}**"
+                                  for d, v in pay.get("shares", {}).items()))
                 else:
                     st.markdown("- " + ", ".join(str(x) for x in pay))
                 found = (prop.get("evidence") or {}).get("findings")
@@ -329,8 +339,19 @@ def chat(pid, key, height=None):
                             st.session_state[f"fbdone_{m['id']}"] = True
                             st.toast("Thanks, saved for the lessons loop.")
         proposals([pid] if pid else [x["id"] for x in database.projects()], f"{key}_prop")
-    q = st.chat_input("Ask the analyst", key=f"{key}_in", disabled=not st.session_state.get("has_key"))
+    q = st.chat_input("Ask the analyst, or drop files: load, weather, home devices, prices, a utility letter",
+                      key=f"{key}_in", disabled=not st.session_state.get("has_key"), accept_file="multiple",
+                      file_type=list(parser.TABLES + parser.DOCUMENTS))
     if q:
+        files, q = q.files, q.text or ""
+        try:                                                       # kept as they came; the analyst reads them by name
+            got = [parser.save(f.name, f.getvalue()) for f in files]
+        except ValueError as e:
+            st.error(str(e))
+            return
+        if got:
+            q = (q or "Here are some files.") + "\n\n[Attached: " + ", ".join(
+                f"{g['file']} ({g['kind']}, {g['kb']:,} KB)" for g in got) + "]"
         st.session_state.asked = st.session_state.get("asked", 0) + 1
         hist = [{"role": m["role"], "content": m["content"]} for m in msgs][-10:]
         database.add_message(pid, "user", q)
@@ -347,6 +368,10 @@ def chat(pid, key, height=None):
                              charts=[u["chart"] for u in session.ui if "chart" in u])
         if any("changed" in u for u in session.ui):                  # a new project was created
             st.session_state.pid = next(u["changed"] for u in session.ui if "changed" in u)
+            if st.session_state.pid != pid:                          # the conversation carries on in its own chat
+                database.add_message(st.session_state.pid, "user", q)
+                database.add_message(st.session_state.pid, "assistant", r["answer"] or "(no answer)", steps=r["steps"],
+                                     seconds=r["seconds"], charts=[u["chart"] for u in session.ui if "chart" in u])
             st.cache_data.clear()
         st.rerun()
 

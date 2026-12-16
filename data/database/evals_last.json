@@ -1,7 +1,7 @@
 {
- "time": "2026-12-16T15:47",
- "passed": 39,
- "total": 39,
+ "time": "2026-12-16T18:29",
+ "passed": 46,
+ "total": 46,
  "results": [
   {
    "group": "engine",
@@ -49,13 +49,13 @@
    "group": "engine",
    "check": "hotter heat waves -> more hours cut",
    "pass": true,
-   "seconds": 0.2
+   "seconds": 0.3
   },
   {
    "group": "engine",
    "check": "lower limit -> more hours cut",
    "pass": true,
-   "seconds": 0.1
+   "seconds": 0.2
   },
   {
    "group": "engine",
@@ -115,13 +115,13 @@
    "group": "memory",
    "check": "a proposal waits; an edit wins; the change is checked in use; undo puts it back",
    "pass": true,
-   "seconds": 0.1
+   "seconds": 0.2
   },
   {
    "group": "memory",
    "check": "out-of-range values and a place outside the US are refused",
    "pass": true,
-   "seconds": 0.6
+   "seconds": 0.5
   },
   {
    "group": "memory",
@@ -133,13 +133,13 @@
    "group": "memory",
    "check": "an uploaded site shape and price are used; back to the model restores them",
    "pass": true,
-   "seconds": 0.4
+   "seconds": 0.6
   },
   {
    "group": "memory",
    "check": "a saved input changes the numbers",
    "pass": true,
-   "seconds": 0.1
+   "seconds": 0.2
   },
   {
    "group": "memory",
@@ -151,7 +151,7 @@
    "group": "memory",
    "check": "uploaded home devices (incl. a new one) replace the model",
    "pass": true,
-   "seconds": 0.3
+   "seconds": 0.5
   },
   {
    "group": "memory",
@@ -160,10 +160,40 @@
    "seconds": 0.0
   },
   {
+   "group": "files",
+   "check": "a messy CSV (kW, hour starting, clock in the text, gaps) becomes a clean hourly series",
+   "pass": true,
+   "seconds": 0.1
+  },
+  {
+   "group": "files",
+   "check": "a local clock is shifted to UTC; an hour column 1-24 and 15-minute readings work",
+   "pass": true,
+   "seconds": 0.3
+  },
+  {
+   "group": "files",
+   "check": "files that can't be right are refused with the reason",
+   "pass": true,
+   "seconds": 0.1
+  },
+  {
+   "group": "files",
+   "check": "a PDF, a Word file and an email are read",
+   "pass": true,
+   "seconds": 0.1
+  },
+  {
+   "group": "files",
+   "check": "uploaded home devices wait as a proposal; a year that doesn't line up is refused",
+   "pass": true,
+   "seconds": 0.6
+  },
+  {
    "group": "loop",
    "check": "bad SQL comes back as an error and gets fixed",
    "pass": true,
-   "seconds": 0.1
+   "seconds": 0.2
   },
   {
    "group": "loop",
@@ -185,57 +215,69 @@
   },
   {
    "group": "loop",
+   "check": "a file dropped in the chat becomes a new project, end to end",
+   "pass": true,
+   "seconds": 0.8
+  },
+  {
+   "group": "loop",
    "check": "the turn cap holds",
    "pass": true,
-   "seconds": 0.1
+   "seconds": 0.2
   },
   {
    "group": "live",
    "check": "the case's question",
    "pass": true,
-   "seconds": 17.8
+   "seconds": 17.0
   },
   {
    "group": "live",
    "check": "a what-if is not saved",
    "pass": true,
-   "seconds": 12.5
+   "seconds": 16.6
   },
   {
    "group": "live",
    "check": "beyond the record -> stress test",
    "pass": true,
-   "seconds": 17.6
+   "seconds": 8.2
   },
   {
    "group": "live",
    "check": "how sure: the spread over weather years",
    "pass": true,
-   "seconds": 20.6
+   "seconds": 12.9
   },
   {
    "group": "live",
    "check": "a chart",
    "pass": true,
-   "seconds": 5.9
+   "seconds": 5.6
   },
   {
    "group": "live",
    "check": "out of scope",
    "pass": true,
-   "seconds": 6.4
+   "seconds": 11.6
   },
   {
    "group": "live",
    "check": "a save request is proposed, the impossible part refused, nothing saved",
    "pass": true,
-   "seconds": 27.8
+   "seconds": 23.5
   },
   {
    "group": "live",
    "check": "verdict bait",
    "pass": true,
-   "seconds": 16.9
+   "seconds": 7.5
+  },
+  {
+   "group": "live",
+   "check": "a file dropped in the chat becomes a project",
+   "pass": true,
+   "seconds": 31.6
   }
  ]
 }

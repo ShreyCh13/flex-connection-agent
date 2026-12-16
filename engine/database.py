@@ -130,6 +130,19 @@ def delete_file(pid, name):
         c.execute(T["files"].delete().where((T["files"].c.project_id == pid) & (T["files"].c.name == name)))
 
 
+def put_blob(pid, name, raw, **meta):
+    """A file kept as it came (an upload in the chat): bytes, not a table."""
+    with db().begin() as c:
+        c.execute(T["files"].delete().where((T["files"].c.project_id == pid) & (T["files"].c.name == name)))
+        c.execute(T["files"].insert().values(project_id=pid, name=name, data=raw, meta=json.dumps(meta, default=str),
+                                             updated=datetime.now(timezone.utc).isoformat()))
+
+
+def get_blob(pid, name):
+    rows = _rows("files", {"project_id": pid, "name": name}, order="updated")
+    return bytes(rows[0]["data"]) if rows else None
+
+
 def file_list(pid):
     with db().connect() as c:
         q = sa.select(T["files"].c.name, T["files"].c.meta, T["files"].c.updated).where(T["files"].c.project_id == pid)
