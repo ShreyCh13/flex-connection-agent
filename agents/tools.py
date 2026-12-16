@@ -10,14 +10,17 @@ sees is built from these definitions.
 """
 import json
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import duckdb
 import pandas as pd
 
-from . import ROOT, engine, projects, recheck, schema, sources, store
+from data import database, dictionary, engine, fetchers, projects
+from . import recheck
+from .research import research as research_agent
 
 TOOLS, SPECS = {}, []
-SKILLS = ROOT / "skills"
+SKILLS = Path(__file__).parent / "skills"
 
 
 @dataclass
@@ -38,7 +41,7 @@ def tool(group, description, required=(), **inputs):
 S, N, O = {"type": "string"}, {"type": "number"}, {"type": "object"}
 PID = {"type": "string", "description": "project id (list_projects)"}
 CHANGES = {"type": "object", "description": "input -> value. Inputs: " + ", ".join(
-    f"{k} ({v[0]}, {v[1]})" for k, v in schema.INPUTS.items())}
+    f"{k} ({v[0]}, {v[1]})" for k, v in dictionary.INPUTS.items())}
 
 
 def _money(x):
@@ -49,7 +52,7 @@ def _money(x):
 @tool("projects", "Every project with its zone, site and headline numbers (typical weather year, and the range).")
 def list_projects(s):
     out = []
-    for p in store.projects():
+    for p in database.projects():
         h = engine.headline(p["id"])
         out.append({"id": p["id"], "name": p["name"], "zone": p["zone_name"], "place": p["place"],
                     "site_mw": engine.inputs(p)["dc_mw"], "cut_hours_typical": h["typical"]["cut_hours"],
@@ -62,16 +65,16 @@ def list_projects(s):
       "data files, the hourly table's columns, and facts about the data (weather years, fit, enrolled homes).", ["project_id"],
       project_id=PID)
 def project_info(s, project_id):
-    p, r = store.project(project_id), engine.run(project_id)
+    p, r = database.project(project_id), engine.run(project_id)
     a = r["a"]
     return {"name": p["name"], "zone": p["zone_name"], "place": p["place"],
             "inputs": {k: {"label": v[0], "unit": v[1], "value": a.get(k), **p["sources"].get(k, {})}
-                       for k, v in schema.INPUTS.items()},
-            "zone_limit_used_mw": round(r["limit"]), "devices": {d: {"label": schema.device_label(d),
-                                                                     "flexible_share": {**{k: v[1] for k, v in schema.DEVICES.items()}, **p["devices"]}.get(d, 0)}
+                       for k, v in dictionary.INPUTS.items()},
+            "zone_limit_used_mw": round(r["limit"]), "devices": {d: {"label": dictionary.device_label(d),
+                                                                     "flexible_share": {**{k: v[1] for k, v in dictionary.DEVICES.items()}, **p["devices"]}.get(d, 0)}
                                                                  for d in r["devices"]},
-            "notes": p["notes"], "files": store.file_list(project_id),
-            "columns": {c: schema.column_help(c) for c in engine.table(r, [r["ref"]]).columns},
+            "notes": p["notes"], "files": database.file_list(project_id),
+            "columns": {c: dictionary.column_help(c) for c in engine.table(r, [r["ref"]]).columns},
             "weather_years": f"{r['years'][0]}-{r['years'][-1]}", "latest_metered_year": r["ref"],
             "load_years": r["load_years"], "fit_r2": round(r["fit_r2"], 3),
             "enrolled_share_of_homes_pct": round(100 * r["enrolled_share"], 1),
@@ -127,19 +130,19 @@ def add_note(s, project_id, text):
 
 
 # ---- data -----------------------------------------------------------------------------------------------------------
-@tool("data", "The fetchers (fixed public sources, no AI): kind='zones' lists EIA-930 zones matching `value`; "
+@tool("data", "The fetchers (fixed public fetchers, no AI): kind='zones' lists EIA-930 zones matching `value`; "
       "'place' finds coordinates and time zone; 'zone_load' summarises a zone's hourly load 2022-2025.", ["kind"],
       kind={"type": "string", "enum": ["zones", "place", "zone_load"]}, value=S)
 def fetch(s, kind, value=""):
     if kind == "zones":
         v = value.lower().replace("ercot", "erco").replace("new york", "nyis")
-        return {"zones": [{"code": z, "name": sources.zone_name(z)} for z in sources.zones()
-                          if not v or v in z.lower() or v in sources.zone_name(z).lower()][:40]}
+        return {"zones": [{"code": z, "name": fetchers.zone_name(z)} for z in fetchers.zones()
+                          if not v or v in z.lower() or v in fetchers.zone_name(z).lower()][:40]}
     if kind == "place":
-        return sources.geocode(value)
-    df = sources.zone_load(value, s.project_id)
+        return fetchers.geocode(value)
+    df = fetchers.zone_load(value, s.project_id)
     y = df.groupby(df.utc.dt.year).zone_mw
-    return {"zone": value, "name": sources.zone_name(value), "peak_mw_by_year": y.max().round().to_dict(),
+    return {"zone": value, "name": fetchers.zone_name(value), "peak_mw_by_year": y.max().round().to_dict(),
             "average_mw_by_year": y.mean().round().to_dict()}
 
 
@@ -148,16 +151,15 @@ def fetch(s, kind, value=""):
       "sources and suggested input values. Nothing is saved: show the user, then set_inputs if they agree.",
       ["question"], question=S, context={"type": "string", "description": "pasted text or the project's situation"})
 def research(s, question, context=""):
-    from . import agent
-    return agent.research(question, context, s.project_id)
+    return research_agent(question, context, s.project_id)
 
 
 @tool("data", "The semantic layer for home loads: match column names (from an upload or a partner like Bijli) to known "
       "devices. Unmatched names come back empty: propose a device or a new one with a flexible share.", ["names"],
       names={"type": "array", "items": {"type": "string"}})
 def map_columns(s, names):
-    return {"matches": {n: schema.match_device(n) for n in names},
-            "devices": {k: {"label": v[0], "flexible_share": v[1], "other_names": v[2]} for k, v in schema.DEVICES.items()}}
+    return {"matches": {n: dictionary.match_device(n) for n in names},
+            "devices": {k: {"label": v[0], "flexible_share": v[1], "other_names": v[2]} for k, v in dictionary.DEVICES.items()}}
 
 
 @tool("data", "Read-only SQL (DuckDB). With a project_id: tables hours (every hour of every weather year; columns "
@@ -176,7 +178,7 @@ def query(s, sql, project_id=None):
         con.register("years", r["summary"])
     else:
         frames = []
-        for p in store.projects():
+        for p in database.projects():
             r = engine.run(p["id"])
             y = r["summary"].copy()
             mark = {v: k for k, v in engine.picks(y).items()}

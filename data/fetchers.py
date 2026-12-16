@@ -1,12 +1,12 @@
 """
-sources.py - where a project's data comes from. Every input can be fetched, uploaded, researched or assumed.
+fetchers.py - where a project's data comes from. Every input can be fetched, uploaded, researched or assumed.
 
-  fetchers   zone load (EIA-930, 83 zones, 2022-2025, kept in data/) · temperature (ERA5 via Open-Meteo, 1975-2025)
+  fetchers   zone load (EIA-930, 83 zones, 2022-2025, kept in data/reference/) · temperature (ERA5 via Open-Meteo, 1975-2025)
              · place -> coordinates and time zone (Open-Meteo geocoding). Plain code: fixed public sources.
   uploads    CSV / Excel / Parquet / JSON -> a table; finds the time column and the number columns
-  research   the agent with web search (agent.research): for what no fixed source has, like a utility's limit
+  research   the agent with web search (agents/research.py): for what no fixed source has, like a utility's limit
 
-Every fetch is logged (store.logs) with its source and what came back.
+Every fetch is logged (database.logs) with its source and what came back.
 """
 import io
 import json
@@ -15,9 +15,9 @@ import urllib.request
 
 import pandas as pd
 
-from . import DATA, store
+from . import REFERENCE, database
 
-ZONE_FILE = DATA / "zones_load_2022_2025.parquet"
+ZONE_FILE = REFERENCE / "zones_load_2022_2025.parquet"
 ZONE_NAMES = {"PJM-PEP": "Pepco (DC / Maryland)", "PJM-DOM": "Dominion (Virginia)", "PJM-BC": "BGE (Baltimore)",
               "PJM-AEP": "AEP (Ohio Valley)", "PJM-CE": "ComEd (Chicago)", "ERCO-NCEN": "ERCOT North Central (Dallas)",
               "ERCO-COAS": "ERCOT Coast (Houston)", "ERCO-SCEN": "ERCOT South Central (Austin)",
@@ -38,7 +38,7 @@ def zone_load(zone, project_id=""):
     df = pd.read_parquet(ZONE_FILE, filters=[("zone", "==", zone)])[["utc", "mw"]]
     if df.empty:
         raise ValueError(f"no load data for zone {zone}")
-    store.log("fetch", f"Zone load for {zone}: {len(df):,} hours, {df.utc.min():%Y-%m-%d} to {df.utc.max():%Y-%m-%d}",
+    database.log("fetch", f"Zone load for {zone}: {len(df):,} hours, {df.utc.min():%Y-%m-%d} to {df.utc.max():%Y-%m-%d}",
               project_id, source="EIA-930 hourly demand by balancing-authority subregion", zone=zone)
     return df.rename(columns={"mw": "zone_mw"})
 
@@ -59,7 +59,7 @@ def geocode(place):
 
 def temperature(lat, lon, project_id=""):
     """Hourly temperature, 1975-2025, hour ending, UTC."""
-    cache = DATA / f"temp_{lat:.2f}_{lon:.2f}.parquet"
+    cache = REFERENCE / "temperature" / f"temp_{lat:.2f}_{lon:.2f}.parquet"
     if cache.exists():
         df = pd.read_parquet(cache)
     else:
@@ -69,7 +69,7 @@ def temperature(lat, lon, project_id=""):
         df = pd.DataFrame({"utc": pd.to_datetime(h["time"]) + pd.Timedelta(hours=1),
                            "temp_f": pd.Series(h["temperature_2m"], dtype="float32")}).dropna()
         df.to_parquet(cache, index=False)                  # kept beside the data, so the next project here is instant
-    store.log("fetch", f"Temperature at {lat:.2f}, {lon:.2f}: {len(df):,} hours, {HISTORY[0]}-{HISTORY[1]}", project_id,
+    database.log("fetch", f"Temperature at {lat:.2f}, {lon:.2f}: {len(df):,} hours, {HISTORY[0]}-{HISTORY[1]}", project_id,
               source="ERA5 reanalysis via Open-Meteo archive API")
     return df
 

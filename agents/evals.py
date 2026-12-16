@@ -1,5 +1,5 @@
 """
-evals.py - the regression set. Run after every change:  .venv/bin/python evals.py      (EVALS=offline: no API calls)
+evals.py - the regression set. Run after every change:  .venv/bin/python -m agents.evals   (EVALS=offline: no API)
 
   engine     the rules hold every hour; levers move the right way; NPV by hand; the recheck agrees; speed
   semantic   device names from uploads map to the right device; every column and number has its "?" text
@@ -12,16 +12,18 @@ import json
 import os
 import re
 import time
+from pathlib import Path
 from types import SimpleNamespace as NS
 
 import numpy as np
 import pandas as pd
 
-os.environ["DATABASE_URL"] = "sqlite:///" + str(__import__("pathlib").Path(__file__).parent / "data" / "evals.db")
-from flexconnect import ROOT, agent, engine, projects, recheck, schema, store, tools  # noqa: E402
+os.environ["DATABASE_URL"] = "sqlite:///" + str(Path(__file__).parent.parent / "data" / "evals.db")   # its own, apart from the app's
+from data import HERE, database, dictionary, engine, projects  # noqa: E402
+from agents import analyst as agent, calls, recheck, tools  # noqa: E402
 
 projects.seed()
-PID = next(p["id"] for p in store.projects() if "Pepco" in p["name"])
+PID = next(p["id"] for p in database.projects() if "Pepco" in p["name"])
 R = engine.run(PID)
 C, A = R["cols"], R["a"]
 
@@ -38,7 +40,7 @@ def timed(fn):
 
 ENGINE = [
     ("the site's load splits four ways and always adds up", lambda: np.allclose(
-        sum(C[k] for k in schema.SITE_PARTS), C["dc_mw"], atol=0.01)),
+        sum(C[k] for k in dictionary.SITE_PARTS), C["dc_mw"], atol=0.01)),
     ("cut = zone + site - limit, never more than the site", lambda: np.allclose(
         C["cut_mw"], np.clip(C["zone_mw"] + C["dc_mw"] - R["limit"], 0, C["dc_mw"]), atol=0.05)),
     ("homes never past their hours a day, never more than they can turn down", lambda:
@@ -46,7 +48,7 @@ ENGINE = [
     ("the program's best hour is the case's 70 MW", lambda: abs(C["flex_mw"][R["years"].index(R["ref"])].max() - 70) < 0.1),
     ("the latest weather year is the real metered load", lambda: np.allclose(
         C["zone_mw"][R["years"].index(R["ref"])].ravel(),
-        engine._grids(store.get_file(PID, "zone_load"), "zone_mw", engine._offset("America/New_York"))[R["ref"]].ravel(),
+        engine._grids(database.get_file(PID, "zone_load"), "zone_mw", engine._offset("America/New_York"))[R["ref"]].ravel(),
         atol=0.5)),
     ("51 weather years, 1975-2025", lambda: R["years"][0] == 1975 and R["years"][-1] == 2025 and len(R["years"]) == 51),
     ("limit = 2025 peak - 350 MW", lambda: abs(R["limit"] - (6113 - 350)) < 1),
@@ -65,32 +67,32 @@ ENGINE = [
 ]
 
 SEMANTIC = [
-    ("device names map", lambda: [schema.match_device(n) for n in
+    ("device names map", lambda: [dictionary.match_device(n) for n in
                                   ["HVAC_cooling_kW", "Space Heating (MW)", "heat pump water heater", "EV charging", "Lighting", "pool pump"]]
         == ["cooling", "heating", "water", "ev", "other", None]),
-    ("every column of the hourly table has its ? text", lambda: all(schema.column_help(c)[1] for c in engine.table(R, [2025]).columns)),
-    ("every input and headline number has its ? text", lambda: all(v[3] for v in schema.INPUTS.values()) and
-        all(v[1] for v in schema.METRICS.values())),
-    ("the case's inputs are the defaults", lambda: (schema.DEFAULTS["dc_mw"], schema.DEFAULTS["headroom_mw"],
-                                                   schema.DEFAULTS["home_cost"], schema.DEFAULTS["backup_cost"],
-                                                   schema.DEFAULTS["pause_cost"], schema.DEFAULTS["wait_years"],
-                                                   schema.DEFAULTS["home_hours"]) == (200, 350, 150, 250, 600, 4, 4)),
+    ("every column of the hourly table has its ? text", lambda: all(dictionary.column_help(c)[1] for c in engine.table(R, [2025]).columns)),
+    ("every input and headline number has its ? text", lambda: all(v[3] for v in dictionary.INPUTS.values()) and
+        all(v[1] for v in dictionary.METRICS.values())),
+    ("the case's inputs are the defaults", lambda: (dictionary.DEFAULTS["dc_mw"], dictionary.DEFAULTS["headroom_mw"],
+                                                   dictionary.DEFAULTS["home_cost"], dictionary.DEFAULTS["backup_cost"],
+                                                   dictionary.DEFAULTS["pause_cost"], dictionary.DEFAULTS["wait_years"],
+                                                   dictionary.DEFAULTS["home_hours"]) == (200, 350, 150, 250, 600, 4, 4)),
 ]
 
 
 def homes_roundtrip():
     """Uploaded device data (odd names, a new device) replaces the modeled homes and changes the answer."""
-    p = store.save_project({**store.project(PID), "id": None, "name": "eval copy", "created": None})
+    p = database.save_project({**database.project(PID), "id": None, "name": "eval copy", "created": None})
     for f in ("zone_load", "temperature"):
-        store.put_file(p["id"], f, store.get_file(PID, f))
+        database.put_file(p["id"], f, database.get_file(PID, f))
     t = engine.table(R, [R["ref"]])
     up = pd.DataFrame({"utc": t.time - pd.Timedelta(hours=-5), "HVAC cooling": t.res_cooling_mw,
                        "Space heating": t.res_heating_mw, "Pool pump": 20.0})
     projects.put_homes(p["id"], up, {"HVAC cooling": "cooling", "Space heating": "heating", "Pool pump": "pool_pump"},
                        {"pool_pump": 0.5}, "eval upload")
     r2 = engine.run(p["id"])
-    ok = r2["devices"] == ["cooling", "heating", "pool_pump"] and store.project(p["id"])["devices"]["pool_pump"] == 0.5
-    store.delete_project(p["id"])
+    ok = r2["devices"] == ["cooling", "heating", "pool_pump"] and database.project(p["id"])["devices"]["pool_pump"] == 0.5
+    database.delete_project(p["id"])
     return ok
 
 
@@ -107,12 +109,12 @@ def saved_inputs_take_effect():
 
 MEMORY = [
     ("a saved input changes the numbers", saved_inputs_take_effect),
-    ("project + files round trip", lambda: store.project(PID)["name"].startswith("Pepco") and
-        len(store.get_file(PID, "temperature")) > 400_000),
+    ("project + files round trip", lambda: database.project(PID)["name"].startswith("Pepco") and
+        len(database.get_file(PID, "temperature")) > 400_000),
     ("uploaded home devices (incl. a new one) replace the model", homes_roundtrip),
-    ("chat, feedback and lessons round trip", lambda: (lambda m: (store.add_feedback(m, 0, "eval"), store.add_lesson(
-        "eval lesson", "eval"), any(f["comment"] == "eval" for f in store.feedback()),
-        any(x["text"] == "eval lesson" for x in store.lessons()))[2:] == (True, True))(store.add_message("eval", "assistant", "x"))),
+    ("chat, feedback and lessons round trip", lambda: (lambda m: (database.add_feedback(m, 0, "eval"), database.add_lesson(
+        "eval lesson", "eval"), any(f["comment"] == "eval" for f in database.feedback()),
+        any(x["text"] == "eval lesson" for x in database.lessons()))[2:] == (True, True))(database.add_message("eval", "assistant", "x"))),
 ]
 
 
@@ -148,7 +150,7 @@ LOOP = [
         ("end_turn", [say("Saved.")]))), {"changed": PID} in s.ui)[1])(tools.Session())),
     ("a chart can compare every project", lambda: (lambda s: tools.TOOLS["chart"](
         s, sql="select project, cut_hours from years where pick = '1-in-10 bad'", x="project", y=["cut_hours"],
-        title="t")["points"] == len(store.projects()) and len(s.ui) == 1)(tools.Session())),
+        title="t")["points"] == len(database.projects()) and len(s.ui) == 1)(tools.Session())),
     ("the turn cap holds", lambda: len(agent.run("q", tools.Session(), llm=Scripted(
         *[("tool_use", [use("list_projects")])] * agent.MAX_TURNS))["steps"]) == agent.MAX_TURNS),
 ]
@@ -197,13 +199,12 @@ def main():
             print(f"{'PASS' if ok else 'FAIL'}  {g:<9} {name} ({results[-1]['seconds']}s)")
     passed = sum(r["pass"] for r in results)
     print(f"\n{passed}/{len(results)} passed")
-    out = {"time": store.now()[:16], "passed": passed, "total": len(results), "results": results}   # read by the app
-    (ROOT / "evals_last.json").write_text(json.dumps(out, indent=1))
-    store.log("eval", f"{passed}/{len(results)} passed", failed=[r["check"] for r in results if not r["pass"]])
+    out = {"time": database.now()[:16], "passed": passed, "total": len(results), "results": results}   # read by the app
+    (HERE / "evals_last.json").write_text(json.dumps(out, indent=1))
+    database.log("eval", f"{passed}/{len(results)} passed", failed=[r["check"] for r in results if not r["pass"]])
     return passed == len(results)
 
 
 if __name__ == "__main__":
-    if not os.environ.get("ANTHROPIC_API_KEY") and (ROOT / ".env").exists():
-        os.environ["ANTHROPIC_API_KEY"] = (ROOT / ".env").read_text().split("ANTHROPIC_API_KEY=", 1)[-1].split()[0]
+    calls.load_key()
     raise SystemExit(0 if main() else 1)

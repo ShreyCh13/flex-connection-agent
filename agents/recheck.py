@@ -3,7 +3,7 @@ recheck.py - a second, deliberately plain calculation of the headline numbers, w
 over days and hours in plain Python, from the hourly zone load and home flexibility. It runs after every project
 change and logs whether it agrees with the engine (within 0.5%). Nobody sees it unless they look behind the scenes.
 """
-from . import engine, store
+from data import database, engine
 
 TOLERANCE = 0.005
 
@@ -37,6 +37,6 @@ def recheck(pid, weather_year=None):
     off = {k: (round(mine[k], 1), round(theirs[k], 1)) for k in mine
            if abs(mine[k] - theirs[k]) > max(1.0, TOLERANCE * abs(theirs[k]))}
     ok = not off
-    store.log("recheck", f"{'Agrees' if ok else 'DISAGREES'} with the engine for weather year {y}"
+    database.log("recheck", f"{'Agrees' if ok else 'DISAGREES'} with the engine for weather year {y}"
               + ("" if ok else f": {off}"), pid, ok=ok, weather_year=y, recheck=mine, engine=theirs)
     return {"ok": ok, "weather_year": y, "differences": off}

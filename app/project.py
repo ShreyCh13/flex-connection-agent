@@ -2,25 +2,27 @@
 Project: one project in three tabs.
   Answer             the case's question for one weather year (typical by default), any day hour by hour, when cuts fall
   Weather and risk   all 51 weather years, weather events, and stress tests beyond the record
-  Data and setup     inputs and their sources, home devices, notes, the hourly table
+  Data and setup     inputs and their fetchers, home devices, notes, the hourly table
 """
 import pandas as pd
 import streamlit as st
 
-from flexconnect import engine, projects, recheck, schema, store, ui
+from agents import recheck
+from app import widgets
+from data import database, dictionary, engine, projects
 
-ps = store.projects()
+ps = database.projects()
 if not ps:
-    st.switch_page("views/new_project.py")
+    st.switch_page("app/new_project.py")
 ids = [p["id"] for p in ps]
 pid = st.session_state.get("pid") if st.session_state.get("pid") in ids else ids[0]
-p = store.project(pid)
+p = database.project(pid)
 r, h = engine.run(pid), engine.headline(pid)
 a, s = r["a"], r["summary"].set_index("weather_year")
 
-ui.header(p["name"], f"{p['zone_name']} · {p['place']} · {a['dc_mw']:,.0f} MW site · limit {r['limit']:,.0f} MW · "
+widgets.header(p["name"], f"{p['zone_name']} · {p['place']} · {a['dc_mw']:,.0f} MW site · limit {r['limit']:,.0f} MW · "
           f"{a['wait_years']:.0f}-year wait", pid)
-other = st.sidebar.selectbox("Project", ids, index=ids.index(pid), format_func=lambda i: store.project(i)["name"])
+other = st.sidebar.selectbox("Project", ids, index=ids.index(pid), format_func=lambda i: database.project(i)["name"])
 if other != pid:
     st.session_state.pid = other
     st.rerun()
@@ -42,7 +44,7 @@ with answer:
     for c, (k, v) in zip(cols, [("cut_hours", row.cut_hours), ("cut_mwh", row.cut_mwh), ("homes_mwh", row.homes_mwh),
                                 ("left_mwh", row.left_mwh), ("cost_year", row.cost_year), ("npv", npv.loc[y])]):
         with c:
-            ui.metric(k, v, [float(npv.min()), float(npv.max())] if k == "npv" else h["range"].get(k))
+            widgets.metric(k, v, [float(npv.min()), float(npv.max())] if k == "npv" else h["range"].get(k))
 
     df = engine.table(r, [y])
     cut = df[df.cut_mw > 0]
@@ -54,7 +56,7 @@ with answer:
         st.markdown(f"Cuts fall on **{int(row.cut_days)} days** ({', '.join(months)}), mostly between hour "
                     f"{int(hrs.quantile(.1))} and {int(hrs.quantile(.9))}. Homes take **{share:.0f}%** of the cut "
                     f"energy. The rest goes to **{cover}** (${a['backup_cost']:,.0f} vs ${a['pause_cost']:,.0f}/MWh)"
-                    + (f", with {ui.mwh(row.paused_mwh)} paused beyond the backup capacity." if row.paused_mwh > 0 else "."))
+                    + (f", with {widgets.mwh(row.paused_mwh)} paused beyond the backup capacity." if row.paused_mwh > 0 else "."))
     else:
         st.info(f"No cuts with {y} weather.")
 
@@ -68,11 +70,11 @@ with answer:
         day = df[df.time.dt.date == d]
         if len(day) == 23:                                       # the year's first day starts at 01:00
             day = pd.concat([day.iloc[:1], day])
-        st.plotly_chart(ui.day_chart(day.reset_index(drop=True)), width="stretch", config=ui.CFG)
+        st.plotly_chart(widgets.day_chart(day.reset_index(drop=True)), width="stretch", config=widgets.CFG)
     with c2:
         st.markdown("**When cuts happen**")
         st.caption(f"Hours with a cut, by month and hour of day, {y} weather")
-        st.plotly_chart(ui.when_map(df), width="stretch", config=ui.CFG)
+        st.plotly_chart(widgets.when_map(df), width="stretch", config=widgets.CFG)
 
 # ---- Weather and risk ------------------------------------------------------------------------------------------------
 with risk:
@@ -84,11 +86,11 @@ with risk:
                                  help="Worst first reads as a chance: e.g. at 10%, one weather year in ten is at "
                                       "least this bad.") or "Worst first"
     series = {"Hours cut": s.cut_hours, "Cost per year": s.cost_year, "NPV vs waiting": npv}[what]
-    st.plotly_chart(ui.years_chart(series.rename("v").rename_axis("weather_year").reset_index(), "v", h["picks"],
-                                   label=what, ranked=order == "Worst first"), width="stretch", config=ui.CFG)
+    st.plotly_chart(widgets.years_chart(series.rename("v").rename_axis("weather_year").reset_index(), "v", h["picks"],
+                                   label=what, ranked=order == "Worst first"), width="stretch", config=widgets.CFG)
     c1, c2, c3 = st.columns(3)
     with c1:
-        st.metric(schema.METRICS["event_share"][0], f"{h['event_share_pct']:.0f}%", help=schema.METRICS["event_share"][1])
+        st.metric(dictionary.METRICS["event_share"][0], f"{h['event_share_pct']:.0f}%", help=dictionary.METRICS["event_share"][1])
         st.caption(f"Heat wave: 3+ days reaching {r['hot_f']:.0f}°F; cold snap: 3+ days down to {r['cold_f']:.0f}°F")
     with c2:
         st.metric("Heat-wave days, typical year", f"{s.loc[h['picks']['typical']].heat_wave_days:.0f}",
@@ -109,8 +111,8 @@ with risk:
     sh = engine.headline(pid, ch, hotter_f=hot, longer_days=longer, growth_years=grow)
     sr = engine.run(pid, ch, hotter_f=hot, longer_days=longer, growth_years=grow)["summary"].set_index("weather_year")
     c = st.columns(4)
-    for col, (lab, k, f) in zip(c, [("Hours cut, typical", "cut_hours", ui.hours), ("Hours cut, worst", None, ui.hours),
-                                    ("Cost per year, typical", "cost_year", ui.money), ("NPV vs waiting", "npv", ui.money)]):
+    for col, (lab, k, f) in zip(c, [("Hours cut, typical", "cut_hours", widgets.hours), ("Hours cut, worst", None, widgets.hours),
+                                    ("Cost per year, typical", "cost_year", widgets.money), ("NPV vs waiting", "npv", widgets.money)]):
         if k == "npv":
             new, old = sh["npv"]["typical"], h["npv"]["typical"]
         elif k is None:
@@ -119,8 +121,8 @@ with risk:
             new, old = sh["typical"][k], h["typical"][k]
         col.metric(lab, f(new), delta=f(new - old), delta_color="inverse" if k != "npv" else "normal",
                    help="Stressed, with the change from today's weather record.")
-    st.plotly_chart(ui.years_chart(s.reset_index(), "cut_hours", h["picks"], other=sr.cut_hours, label="Hours cut",
-                                   ranked=order == "Worst first"), width="stretch", config=ui.CFG)
+    st.plotly_chart(widgets.years_chart(s.reset_index(), "cut_hours", h["picks"], other=sr.cut_hours, label="Hours cut",
+                                   ranked=order == "Worst first"), width="stretch", config=widgets.CFG)
 
 # ---- Data and setup --------------------------------------------------------------------------------------------------
 with setup:
@@ -128,14 +130,14 @@ with setup:
     with left:
         st.markdown("#### Inputs")
         st.caption("Where each came from. Change a value and save; the whole project reruns.")
-        ui.inputs_panel(pid)
+        widgets.inputs_panel(pid)
     with right:
         st.markdown("#### Homes")
         st.caption(f"Home load by device in {y} weather. Enrolled homes: {100 * r['enrolled_share']:.1f}% of homes, "
                    f"sized so the program's best hour is {a['home_cap_mw']:.0f} MW.")
-        st.plotly_chart(ui.devices_chart(df, r["devices"]), width="stretch", config=ui.CFG)
-        shares = {**{k: v[1] for k, v in schema.DEVICES.items()}, **p["devices"]}
-        dev = pd.DataFrame({"device": r["devices"], "name": [schema.device_label(d) for d in r["devices"]],
+        st.plotly_chart(widgets.devices_chart(df, r["devices"]), width="stretch", config=widgets.CFG)
+        shares = {**{k: v[1] for k, v in dictionary.DEVICES.items()}, **p["devices"]}
+        dev = pd.DataFrame({"device": r["devices"], "name": [dictionary.device_label(d) for d in r["devices"]],
                             "flexible share": [shares.get(d, 0.0) for d in r["devices"]],
                             "average MW": [round(float(df[f"res_{d}_mw"].mean()), 1) for d in r["devices"]]})
         ed = st.data_editor(dev, hide_index=True, disabled=["device", "name", "average MW"], key="dev_ed",
@@ -146,11 +148,11 @@ with setup:
             projects.set_devices(pid, dict(zip(ed.device, ed["flexible share"])))
             recheck.recheck(pid)
             st.rerun()
-        src = store.file_list(pid).get("homes")
+        src = database.file_list(pid).get("homes")
         st.caption(f"Home loads: {'uploaded (' + src['note'] + ')' if src else 'modeled from the weather fit'}. "
                    "Bijli's device data plugs in here.")
         with st.expander("Upload home device data"):
-            ui.homes_upload(pid)
+            widgets.homes_upload(pid)
         st.markdown("#### Notes")
         for n in p["notes"][::-1]:
             st.caption(f"{n['time'][:10]} · {n['text']}")
@@ -162,10 +164,10 @@ with setup:
     st.markdown(f"#### The hourly table · {y} weather")
     st.dataframe(df.head(8760), height=320, hide_index=True,
                  column_config={c: st.column_config.Column(ui_label, help=help_) for c in df.columns
-                                for ui_label, help_ in [schema.column_help(c)]})
+                                for ui_label, help_ in [dictionary.column_help(c)]})
     st.download_button(f"Download {y} (CSV)", df.to_csv(index=False).encode(), f"{p['name']} {y}.csv")
     with st.expander("Delete this project"):
         if st.button("Delete for good", type="secondary"):
-            store.delete_project(pid)
+            database.delete_project(pid)
             st.session_state.pop("pid", None)
-            st.switch_page("views/projects.py")
+            st.switch_page("app/projects.py")

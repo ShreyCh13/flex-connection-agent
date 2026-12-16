@@ -1,5 +1,5 @@
 """
-schema.py - the semantic layer: every input, column, home device and headline number is defined once here, with the
+dictionary.py - the semantic layer: every input, column, home device and headline number is defined once here, with the
 words the app shows and the "?" text behind it. Pages, the engine, the agent and the evals all read from this file,
 so a name means the same thing everywhere.
 

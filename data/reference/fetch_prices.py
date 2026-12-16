@@ -6,7 +6,7 @@ fetch_prices.py - REAL daily prices from EIA, 2022-2025 (public files, no key).
   Gas    Henry Hub spot $/MMBtu, daily (EIA natural gas prices). The fuel behind most onsite backup.
 
 Weekends and holidays have no trades; they stay missing here and the table fills and flags them.
-Run:  .venv/bin/python scripts/fetch_prices.py      -> data/prices_daily.parquet
+Run:  .venv/bin/python data/reference/fetch_prices.py      -> data/reference/prices_daily.parquet
 """
 import io
 import urllib.request
@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pandas as pd
 
-OUT = Path(__file__).resolve().parent.parent / "data" / "prices_daily.parquet"
+OUT = Path(__file__).resolve().parent / "prices_daily.parquet"
 YEARS = (2022, 2023, 2024, 2025)
 POWER = "https://www.eia.gov/electricity/wholesale/xls/archive/ice_electric-{y}final.xlsx"
 GAS = "https://www.eia.gov/dnav/ng/hist_xls/RNGWHHDd.xls"

@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 
-from . import schema, store
+from . import dictionary, database
 
 WEATHER_HOME_SHARE = 0.55     # homes' share of heating and cooling load (assumed; larger than their share of the rest)
 WATER_SHARE, EV_SHARE = 0.13, 0.02    # of homes' non-weather energy (EIA RECS: water heating ~13%; EVs ~2% today)
@@ -31,8 +31,8 @@ SHAPE = {"water": [.6, .5, .5, .5, .6, .9, 1.5, 1.9, 1.7, 1.3, 1.0, .9, .8, .8, 
 
 def inputs(p, changes=None):
     given = {**p.get("inputs", {}), **(changes or {})}           # a blank input means its default
-    a = {**schema.DEFAULTS, **{k: v for k, v in given.items() if v not in (None, "") or schema.DEFAULTS.get(k) is None}}
-    return {k: (float(v) if isinstance(v, (int, float)) and k in schema.INPUTS else v) for k, v in a.items()}
+    a = {**dictionary.DEFAULTS, **{k: v for k, v in given.items() if v not in (None, "") or dictionary.DEFAULTS.get(k) is None}}
+    return {k: (float(v) if isinstance(v, (int, float)) and k in dictionary.INPUTS else v) for k, v in a.items()}
 
 
 def _offset(tz):
@@ -59,16 +59,16 @@ def _grids(df, col, off):
 
 
 def _stamp(pid):
-    return json.dumps(sorted((k, v["updated"]) for k, v in store.file_list(pid).items()))
+    return json.dumps(sorted((k, v["updated"]) for k, v in database.file_list(pid).items()))
 
 
 @lru_cache(maxsize=8)
 def _prepared(pid, stamp):
     """Everything that depends only on the project's data, not its inputs: the calendar, the weather fit, 51 years."""
-    p, files = store.project(pid), store.file_list(pid)
+    p, files = database.project(pid), database.file_list(pid)
     off = _offset(p.get("tz", "America/New_York"))
-    Lg = _grids(store.get_file(pid, "zone_load"), "zone_mw", off)
-    Tg = _grids(store.get_file(pid, "temperature"), "temp_f", off)
+    Lg = _grids(database.get_file(pid, "zone_load"), "zone_mw", off)
+    Tg = _grids(database.get_file(pid, "temperature"), "temp_f", off)
     years_load = [y for y in sorted(Lg) if y in Tg]
     if not years_load:
         raise ValueError("zone load and temperature need at least one full year in common")
@@ -108,7 +108,7 @@ def _prepared(pid, stamp):
 
     cool_r, heat_r, base_r = parts(T[wyears.index(ref)])
     noise = L[-1] - (cool_r + heat_r + base_r)                     # the latest year's hour-to-hour noise
-    homes = store.get_file(pid, "homes") if "homes" in files else None
+    homes = database.get_file(pid, "homes") if "homes" in files else None
     return dict(p=p, off=off, ref=ref, wyears=wyears, T=T, parts=parts, noise=noise, weekend=weekend,
                 peak=float(L[-1].max()), r2=float(r2), load_years=years_load, homes=homes, cal=cal,
                 L_ref=L[-1], hot=float(np.quantile(T.max(-1), .975)), cold=float(np.quantile(T.min(-1), .025)))
@@ -146,14 +146,14 @@ def stress_weather(T, ev, hotter_f=0.0, longer_days=0):
 
 
 def run(pid, changes=None, hotter_f=0.0, longer_days=0, growth_years=0):
-    return _run(pid, store.project(pid)["updated"], json.dumps(changes or {}, sort_keys=True), hotter_f, longer_days,
+    return _run(pid, database.project(pid)["updated"], json.dumps(changes or {}, sort_keys=True), hotter_f, longer_days,
                 growth_years)
 
 
 @lru_cache(maxsize=16)
 def _run(pid, stamp, changes, hotter_f, longer_days, growth_years):
     P = _prepared(pid, _stamp(pid))
-    p = store.project(pid)                                  # today's inputs; P only holds what depends on the data
+    p = database.project(pid)                                  # today's inputs; P only holds what depends on the data
     a = inputs(p, json.loads(changes))
     ev = events(P["T"], P["hot"], P["cold"])
     T = stress_weather(P["T"], ev, hotter_f, longer_days) if (hotter_f or longer_days) else P["T"]
@@ -184,7 +184,7 @@ def _run(pid, stamp, changes, hotter_f, longer_days, growth_years):
         evc = EV_SHARE * b * np.array(SHAPE["ev"])[hr] / np.mean(SHAPE["ev"])
         dev = {"cooling": WEATHER_HOME_SHARE * cool, "heating": WEATHER_HOME_SHARE * heat, "water": water, "ev": evc,
                "other": np.maximum(b - water - evc, 0)}
-    shares = {**{k: v[1] for k, v in schema.DEVICES.items()}, **p.get("devices", {})}
+    shares = {**{k: v[1] for k, v in dictionary.DEVICES.items()}, **p.get("devices", {})}
     flexible = sum(dev[d] * shares.get(d, 0.0) for d in dev)
     enrolled = a["home_cap_mw"] / max(float(flexible[ref].max()), 1e-6)
     flex = flexible * enrolled
@@ -241,7 +241,7 @@ def picks(summary):
 def npv(pid, changes=None, growth_years=0, **stress):
     """Value of connecting now vs waiting, per weather year: margin on MWh run minus homes and backup, each wait year at
     that year's load, discounted. Waiting earns nothing until the upgrade."""
-    a = inputs(store.project(pid), changes)
+    a = inputs(database.project(pid), changes)
     total = 0
     for y in range(int(a["wait_years"])):
         s = run(pid, changes, growth_years=growth_years + y, **stress)["summary"]

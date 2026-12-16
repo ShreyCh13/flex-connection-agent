@@ -1,111 +1,152 @@
 # Flexible connection analyst
 
-A data center developer can connect a site **now** on a flexible connection instead of waiting about four years for a
-grid upgrade. The catch: in any hour where zone load plus the site would go over the zone's limit, the site must cut.
-Enrolled homes can take part of the cut for a few hours a day; backup power or pausing compute covers the rest.
+A data center developer can plug a 200 MW site into a crowded grid **now**, on a flexible connection, instead of
+waiting about four years for an upgrade. The catch: in any hour where the zone's load plus the site would go over the
+zone's limit, the site must cut. Enrolled homes can take part of the cut for a few hours a day; backup power or
+pausing compute covers the rest. **How often is the site cut, what do homes cover, what's left, what does it cost,
+and how does that compare with waiting?**
 
-This app sets up projects (a site in a zone), runs each one against **51 years of real weather**, and has an
-**analyst agent** that answers plain-English questions, sets up new projects, researches missing figures and runs
-stress tests. It never gives a verdict: the developer decides.
+This app answers that for any site in any zone, across 51 years of real weather, with an AI analyst you can talk to.
+It never gives a verdict: the developer decides.
 
 **[Live app](https://shreych13-flex-connection-agent-app-sf1pep.streamlit.app/)** ·
-[plain-English walkthrough](docs/WALKTHROUGH.md)
+[plain-English walkthrough and demo script](docs/WALKTHROUGH.md)
 
-## How it fits together
+## The idea in four parts
+
+```mermaid
+flowchart LR
+    subgraph IN["1 · Inputs, for each project"]
+        F["Fetchers<br/>zone load · weather"]
+        U["Uploads<br/>your files · Bijli's home data"]
+        R["Research agent<br/>web search, with sources"]
+        A["Assumptions<br/>the case's values"]
+    end
+    subgraph DATA["2 · Data: one hourly table per project"]
+        T["zone load · temperature · weather event<br/>home load by device × flexible share<br/>site · limit · cut<br/>grid · room made by homes · backup · paused<br/>costs · grid price"]
+        W["× 51 weather years<br/>1975-2025 on today's grid"]
+    end
+    subgraph AG["3 · The analyst (chatbot)"]
+        O["Orchestrator<br/>Claude + 16 tools + skills"]
+        C["Number check<br/>every number from a tool"]
+    end
+    subgraph MEM["Memory + learning"]
+        DB[("Database<br/>projects · notes · chats<br/>feedback · logs · lessons")]
+        L["Lessons agent<br/>feedback → lessons you approve"]
+        E["Recheck + evals<br/>a second calculation · 27 checks"]
+    end
+    subgraph UI["4 · Screens"]
+        P["Projects · Project · New project<br/>Ask (also a pop-up) · Behind the scenes"]
+    end
+    IN --> T --> W --> O
+    O --> C --> P
+    P -- "questions, edits, thumbs" --> O
+    O <--> DB
+    DB --> L --> O
+    W --> E --> DB
+```
+
+**1 · Inputs.** Every input can arrive four ways, and the app remembers which: **fetched** by plain code from a
+fixed public source (EIA-930 zone load for 83 zones, 51 years of hourly weather), **uploaded** (your own load, or home
+device data from a partner such as Bijli), **researched** by an agent that searches the web and cites its sources,
+or **assumed** (the case's value). Every input shows its source next to it.
+
+**2 · Data.** One table per project, one row per hour, in this order: zone load · temperature · weather event (heat
+wave or cold snap) · homes' share of zone load (it moves hour by hour) · home load by device (air conditioning,
+electric heating, water heaters, EV chargers, everything else, plus any new device an upload brings) · what homes can
+turn down (each device × its flexible share between 0 and 1 × enrolled homes) · site load · zone limit · cut ·
+**where the site's load came from** (grid under the limit + grid room made by homes + backup + paused, always adding
+up to the site) · grid price · costs. A **semantic layer** defines every column once with its "?" text, and maps other
+people's names (`HVAC_Cooling_kW`, `Space_Heat`) to the right device.
+
+**3 · The analyst.** One chatbot, on its own page and as a pop-up on every page. It answers the case's question,
+runs what-ifs and stress tests, sets up projects, researches figures and draws charts, through 16 tools. Every number
+it writes must appear in a tool's output; if not, the answer goes back once. Around it:
+- **Memory:** one database holds projects, notes, chats, thumbs up and down, every log, and lessons.
+- **Self-improvement:** a lessons agent reads thumbs-down answers, failed checks and errors and proposes lessons. You
+  approve each one, and approved lessons join the analyst's instructions.
+- **Evals:** a second, plain calculation rechecks the headline numbers after every change, and 27 checks plus 7 live
+  questions run on every code change.
+
+**4 · Screens.** **Projects:** a card per site with hours cut, cost per year and NPV vs waiting, plus the spread over
+51 weather years. **Project:** three tabs.
+- **Answer:** any day, hour by hour; when cuts happen.
+- **Weather and risk:** the spread, events and stress tests.
+- **Data and setup:** inputs, sources, devices, notes and the hourly table.
+
+**New project** sets up a site in seconds. **Ask** is the analyst full-page. **Behind the scenes** holds the
+checks, logs and lessons.
+
+### How weather drives everything
+
+Temperature → zone load (a fit by hour of day) → home load by device → what homes can turn down → cuts → cost.
+- **Spread:** replaying each of 51 real weather years on today's grid gives 51 possible years. "Typical" is the
+  middle one, shown with the 1-in-10 bad and the worst. A worst-first view reads as odds.
+- **Weather events:** heat waves and cold snaps are labelled. About half of Pepco's cut hours fall inside them.
+- **Stress tests:** worse than anything on record, such as hotter or longer heat waves, more load growth or a lower
+  limit.
+
+## Where things are
 
 ```
- DATA (one table per project, one row per hour)      AGENTS                         MEMORY (database)
- ─────────────────────────────────────────────       ──────                         ─────────────────
- zone load · temperature · weather event        ◄── fetchers (EIA-930, Open-Meteo)  projects + notes
- homes' share · home load by device (0-1 flex)  ◄── uploads (Bijli's slot)          files (series)
- site load · limit · what homes can turn down   ◄── research agent (web search)     chats
- grid / homes' room / backup / paused           ──► analyst agent (16 tools)        feedback
- costs · grid price                             ──► lessons agent (learning loop)   logs · lessons
-                                                    independent recheck + evals
+app.py                  the front door: keys, database, the first two projects, the page list
+app/                    the screens
+  projects.py · project.py · new_project.py · ask.py · behind_the_scenes.py
+  widgets.py            numbers with "?", charts, input rows, the chat (shared by every page)
+agents/                 the AI side
+  analyst.py            the orchestrator: the chatbot loop and the number check
+  tools.py              its 16 tools: projects · data · engine · charts · skills
+  skills/               know-how it reads when needed: the case, setting up a project, researching
+  research.py           the scraper agent (web search)
+  lessons.py            the self-improvement loop
+  recheck.py            the independent second calculation
+  evals.py              the regression set
+  prompts.py            all three system prompts, side by side
+  calls.py              the one place that talks to Claude
+data/                   the numbers
+  dictionary.py         the semantic layer
+  database.py           the memory (Postgres online, SQLite locally)
+  fetchers.py           fixed public sources and the upload reader
+  projects.py           making and changing projects
+  engine.py             inputs → hourly table × 51 weather years → headline numbers, NPV, stress
+  reference/            supporting datasets (zone load, prices, weather) and the scripts that built them
+  samples/              files to try uploading: messy real zone load; simulated home device data
+docs/WALKTHROUGH.md     plain-English guide, demo script, likely questions
 ```
-
-| Layer | Files | What it does |
-|---|---|---|
-| Semantic layer | `flexconnect/schema.py` | Every input, column, home device and headline number defined once, with its "?" text. Device names from uploads (e.g. `HVAC_Cooling_kW`) map to known devices |
-| Data | `sources.py`, `projects.py` | Fetchers, upload reader, project setup. Every input records where it came from: the case, fetched, uploaded, researched, entered, assumed |
-| Engine | `engine.py` | Inputs → the hourly table for all 51 weather years at once (under a second) → typical / 1-in-10 bad / worst, NPV, stress tests |
-| Checks | `recheck.py`, `evals.py` | A second, plain calculation after every change; 27 offline checks + 7 live questions |
-| Agents | `agent.py`, `tools.py`, `skills/` | Analyst (tool loop + number check), research, lessons |
-| Memory | `store.py` | Postgres online (`DATABASE_URL`), SQLite locally |
-| Screens | `app.py`, `views/`, `ui.py` | Projects · Project (Answer / Weather and risk / Data and setup) · New project · Ask · Behind the scenes. The analyst also pops up on every page |
-
-## The hourly table
-
-One row per hour, per weather year, in this order:
-time · weather year · **zone load** · temperature · **weather event** · homes' share of zone load (varies by hour) ·
-**home load by device** (air conditioning, electric heating, water heaters, EV chargers, everything else, plus any
-uploaded device) · **what homes can turn down** (each device × its flexible share 0–1 × enrolled homes) · site load ·
-zone limit · cut · **where the site's load came from** (grid under the limit + grid room made by homes + backup +
-paused, always adding up to the site) · grid price · costs (homes, backup, paused) · power bill.
-
-## How weather, events, stress and spread connect
-
-1. **One chain** turns temperature into every number: temperature → zone load (a fit by hour of day, R² 0.87 Pepco,
-   0.93 Dallas) → home load by device → what homes can turn down → cuts → cost.
-2. **Spread:** each of 51 years of real weather (1975–2025) is replayed on today's grid: zone load = fit(that year's
-   temperature) + the latest year's hour-to-hour noise. The latest year reproduces the metered load exactly. The
-   result is 51 possible years: "typical" is the middle one, with the 1-in-10 bad and worst, and a worst-first view
-   that reads as a chance.
-3. **Weather events:** heat wave / cold snap = 3+ days in a row past the hottest (coldest) 2.5% of days. Each hour is
-   labelled; the app shows the share of cut hours that fall inside events.
-4. **Stress tests:** worse than the record: every heat wave hotter and longer, more years of load growth, a lower
-   limit, run over all 51 years.
-
-## Tools the analyst calls
-
-| Group | Tool | What it does |
-|---|---|---|
-| projects | `list_projects` · `project_info` | Every project with headline numbers; one project's inputs and their sources, devices, notes, columns |
-| | `create_project` | Place → coordinates, zone load (EIA-930), 51 years of temperature; the case's inputs |
-| | `set_inputs` · `reset_inputs` · `set_devices` · `add_note` | Save a fact the user states or a researched value they accept; back to defaults; flexible shares; notes |
-| data | `fetch` | The fetchers: zones, places, zone load (plain code, no AI) |
-| | `research` | The research agent: web search for figures no fixed source has, returned with sources; nothing saved until the user agrees |
-| | `map_columns` | The semantic layer for home device names |
-| | `query` | Read-only SQL over a project's hourly table and its per-weather-year table |
-| engine | `answer` · `compare` · `stress_test` | The case's question; a what-if (nothing saved); worse than the record |
-| show | `chart` | Draws in the chat |
-| know-how | `read_skill` | Skills: how the numbers are built, setting up a project, researching a figure |
-
-Every number in an answer must appear in a tool result, or the answer goes back once. Every run is logged.
 
 ## Assumptions
 
 | | Value | Source |
 |---|---|---|
-| Zone load | Hourly, 2022–2025 | Real: EIA-930 (83 zones) |
-| Temperature | Hourly, 1975–2025 | Real: ERA5 reanalysis via Open-Meteo |
-| Limit | Latest-year peak − 350 MW (Pepco 5,763 MW) | The case |
-| Site, wait, homes, backup, pausing | 200 MW flat; 4 years; ≤4 h/day at $150/MWh, best hour 70 MW; $250; $600 | The case |
-| $600 pausing cost | Margin **after** paying for power, so also what each MWh run earns; the power bill is shown for context only | Assumed |
+| Zone load | Hourly, 2022–2025, 83 zones | Real: EIA-930 |
+| Temperature | Hourly, 1975–2025 | Real: ERA5 reanalysis (Open-Meteo) |
+| Limit | Latest-year peak − 350 MW (Pepco: 5,763 MW) | The case |
+| Site, wait, homes, backup, pausing | 200 MW flat · 4 years · ≤4 h/day at $150/MWh, best hour 70 MW · $250 · $600 | The case |
+| $600 pausing cost | Margin **after** paying for power, so also what each MWh run earns. The power bill is context only | Assumed |
 | Homes' share of zone energy | Pepco 33.75%; others 35% until researched | EIA-861 2024; assumed |
-| Home devices | Homes take 55% of heating/cooling load; water heating 13%, EVs 2% of the rest | Modeled (EIA RECS shares) |
-| Flexible shares | AC 0.30, electric heating 0.20, water heaters 1.0, EVs 1.0, everything else 0 | Assumed; editable; replaced by uploads |
-| Grid price | Average × (load / average load)² | Pepco: PJM West 2025 average (EIA); others $45 assumed |
-| Load growth, discount rate | 1%/yr; 8% | Placeholders |
-
-`samples/` has a real messy zone-load upload (ERCOT Dallas–Fort Worth 2024, kW, Central time) and a **simulated**
-home-device file with odd column names (`HVAC_Cooling_kW`, `Space_Heat_kW`, `Pool_Pump_kW`…) to try the device matching.
+| Home devices | Homes take 55% of heating and cooling load; water heating 13% and EVs 2% of the rest | Modeled |
+| Flexible shares | AC 0.30 · electric heating 0.20 · water heaters 1.0 · EVs 1.0 · everything else 0 | Assumed, editable |
+| Homes called | The hours with the most cut each day, as if the day-ahead forecast were right | Simplification |
+| Load growth · discount rate | 1%/yr · 8% | Placeholders |
 
 ## Run it
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-echo "ANTHROPIC_API_KEY=sk-ant-..." > .env        # optional DATABASE_URL=postgresql://... for shared memory
+cp .env.example .env                       # add ANTHROPIC_API_KEY; optional DATABASE_URL=postgresql://...
 .venv/bin/streamlit run app.py
-.venv/bin/python evals.py                          # EVALS=offline for no API calls
+.venv/bin/python -m agents.evals           # EVALS=offline for no API calls
 ```
+
+Online, `DATABASE_URL` points at any Postgres (Neon or Supabase free tiers work), so memory survives restarts.
+Without it the app uses a local SQLite file.
 
 ## What I'd build next
 
-1. **Real home flexibility:** a live program's enrollment and measured turn-down by device (Bijli's data) replaces the
-   modeled layer; the device matching and flexible shares already take it.
+1. **Real home flexibility:** measured enrollment and turn-down by device from a live program. The upload slot and
+   device matching already accept it.
 2. **The utility's real terms:** limits by season or hour, notice periods, caps on how often the site can be cut.
-3. **Hourly zonal prices** (PJM Data Miner, ERCOT), to value each cut hour and price backup off gas.
-4. **Forecast error:** homes are called day-ahead; today the engine picks the right hours with hindsight.
-5. **Scheduled refresh:** the fetchers re-run monthly and the lessons agent runs weekly, with a person approving.
-6. **Accounts and sharing:** projects per team, comments on numbers, an export of the project page.
+3. **Hourly zone prices,** to value each cut hour and to price backup off gas.
+4. **Day-ahead forecast error,** so homes are called on a forecast rather than with hindsight.
+5. **Scheduled refresh:** fetchers monthly and the lessons agent weekly, with a person approving.
+6. **Teams:** shared projects, comments on numbers, an exportable project page.

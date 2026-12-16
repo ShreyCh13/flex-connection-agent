@@ -1,5 +1,5 @@
 """
-ui.py - the pieces every page shares: number formats, metrics with their "?", the charts, the input rows (used on New
+widgets.py - the pieces every page shares: number formats, metrics with their "?", the charts, the input rows (used on New
 project and in a project's Data tab), and the chat (used in the pop-up and on the Ask page).
 """
 import json
@@ -9,7 +9,8 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-from . import agent, engine, projects, schema, sources, store, tools
+from agents import analyst, recheck, research, tools
+from data import database, dictionary, engine, fetchers, projects
 
 PART_COLORS = {"grid_fits_mw": "#CBD5E1", "grid_homes_mw": "#0F766E", "backup_mw": "#F59E0B", "paused_mw": "#7C3AED"}
 INK, SOFT = "#334155", "#94A3B8"
@@ -38,7 +39,7 @@ FMT = {"cut_hours": hours, "cut_mwh": mwh, "homes_mwh": mwh, "left_mwh": mwh, "c
 
 def metric(key, value, rng=None):
     """A headline number with its "?" and, under it, the range across the 51 weather years."""
-    label, help_ = schema.METRICS[key]
+    label, help_ = dictionary.METRICS[key]
     st.metric(label, FMT.get(key, str)(value), help=help_)
     if rng is not None:
         st.caption(f"{FMT[key](rng[0])} – {FMT[key](rng[1])}")
@@ -77,7 +78,7 @@ def day_chart(day):
     fig.add_scatter(x=x, y=day.zone_mw + day.dc_mw, name="Zone + site", line=dict(color=INK), row=1, col=1)
     fig.add_scatter(x=x, y=day.limit_mw, name="Limit", line=dict(color="#B91C1C", dash="dash"), row=1, col=1)
     for c, col in PART_COLORS.items():
-        fig.add_bar(x=x, y=day[c], name=schema.COLUMNS[c][0], marker_color=col, row=2, col=1)
+        fig.add_bar(x=x, y=day[c], name=dictionary.COLUMNS[c][0], marker_color=col, row=2, col=1)
     fig.update_layout(barmode="stack", legend_traceorder="normal")
     fig.update_xaxes(title_text="Hour of day (ending)", dtick=2, row=2, col=1)
     return layout(fig, 480)
@@ -127,7 +128,7 @@ def devices_chart(df, devices):
     for j, months in enumerate(((6, 7, 8), (12, 1, 2))):
         d = df[df.time.dt.month.isin(months)].groupby(df.time.dt.hour).mean(numeric_only=True)
         for k, dev in enumerate(devices):
-            fig.add_scatter(x=d.index, y=d[f"res_{dev}_mw"], stackgroup=f"s{j}", name=schema.device_label(dev),
+            fig.add_scatter(x=d.index, y=d[f"res_{dev}_mw"], stackgroup=f"s{j}", name=dictionary.device_label(dev),
                             line=dict(width=0.5, color=palette[k % 7]), showlegend=j == 0, row=1, col=j + 1)
         fig.add_scatter(x=d.index, y=d.flex_mw, name="Enrolled homes can turn down", showlegend=j == 0,
                         line=dict(color="#111827", dash="dot"), row=1, col=j + 1)
@@ -150,11 +151,11 @@ def draw(c, key):
 # ---- inputs -----------------------------------------------------------------------------------------------------------
 def inputs_panel(pid, key="in"):
     """Every input as a row: value, where it came from, and Research where a source might exist."""
-    p = store.project(pid)
+    p = database.project(pid)
     a = engine.inputs(p)
     with st.form(f"{key}_form", border=False):
         changed = {}
-        for k, (label, unit, default, help_, ways) in schema.INPUTS.items():
+        for k, (label, unit, default, help_, ways) in dictionary.INPUTS.items():
             c1, c2 = st.columns([3, 2], vertical_alignment="bottom")
             v = c1.number_input(f"{label} ({unit})", value=None if a.get(k) is None else float(a[k]), help=help_,
                                 key=f"{key}_{k}_{p['updated']}", placeholder="worked out from the data",
@@ -168,28 +169,27 @@ def inputs_panel(pid, key="in"):
         if st.form_submit_button("Save changes", type="primary"):
             if changed:
                 projects.set_inputs(pid, changed, "entered", "set by hand")
-                from . import recheck
                 recheck.recheck(pid)
             st.rerun()
 
     c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
-    back = c1.multiselect("Put inputs back to their defaults", [k for k in p["inputs"] if k in schema.INPUTS],
-                          format_func=lambda k: schema.INPUTS[k][0], key=f"{key}_reset")
+    back = c1.multiselect("Put inputs back to their defaults", [k for k in p["inputs"] if k in dictionary.INPUTS],
+                          format_func=lambda k: dictionary.INPUTS[k][0], key=f"{key}_reset")
     if c2.button("Reset", key=f"{key}_resetb", disabled=not back):
         projects.reset_inputs(pid, back)
         st.rerun()
 
     st.markdown("**Research an input**")
-    opts = [k for k, v in schema.INPUTS.items() if "research" in v[4]]
+    opts = [k for k, v in dictionary.INPUTS.items() if "research" in v[4]]
     c1, c2 = st.columns([2, 3], vertical_alignment="bottom")
-    which = c1.selectbox("Input", opts, format_func=lambda k: schema.INPUTS[k][0], key=f"{key}_rq")
+    which = c1.selectbox("Input", opts, format_func=lambda k: dictionary.INPUTS[k][0], key=f"{key}_rq")
     extra = c2.text_input("Anything to go on (a utility name, a link, pasted text)", key=f"{key}_rx")
     if st.button("Research it", key=f"{key}_rb", disabled=not st.session_state.get("has_key")):
         st.session_state.asked = st.session_state.get("asked", 0) + 1
         with st.spinner("The research agent is searching…"):
-            q = f"{schema.INPUTS[which][0]} ({schema.INPUTS[which][1]}) for {p['zone_name']} near {p['place']}"
-            st.session_state[f"{key}_found"] = (which, agent.research(q, extra + f" Input: {which}. " +
-                                                                      schema.INPUTS[which][3], pid))
+            q = f"{dictionary.INPUTS[which][0]} ({dictionary.INPUTS[which][1]}) for {p['zone_name']} near {p['place']}"
+            st.session_state[f"{key}_found"] = (which, research.research(q, extra + f" Input: {which}. " +
+                                                                      dictionary.INPUTS[which][3], pid))
     found = st.session_state.get(f"{key}_found")
     if found:
         which, out = found
@@ -199,7 +199,7 @@ def inputs_panel(pid, key="in"):
         if out.get("caveats"):
             st.caption(out["caveats"][:600])
         v = (out.get("suggested_inputs") or {}).get(which)
-        label, unit = schema.INPUTS[which][:2]
+        label, unit = dictionary.INPUTS[which][:2]
         if v is not None and st.button(f"Use {v} {unit} for {label}", key=f"{key}_use", type="primary"):
             src = next((f for f in out.get("findings", []) if f.get("url")), {})
             projects.set_inputs(pid, {which: v}, "research", f"{src.get('source', 'research')} {src.get('url', '')}")
@@ -215,13 +215,13 @@ def homes_upload(pid, key="hu"):
                          type=["csv", "xlsx", "xls", "parquet", "json"], key=f"{key}_f")
     if not f:
         return
-    df, tcol, nums = sources.read_upload(f.name, f.getvalue())
+    df, tcol, nums = fetchers.read_upload(f.name, f.getvalue())
     if not tcol or not nums:
         st.error("Need a time column and at least one number column.")
         return
     st.caption(f"{len(df):,} rows · time column `{tcol}` · {len(nums)} number columns. Check the matches:")
-    known = list(schema.DEVICES)
-    rows = pd.DataFrame({"uploaded column": nums, "device": [schema.match_device(n) or "" for n in nums],
+    known = list(dictionary.DEVICES)
+    rows = pd.DataFrame({"uploaded column": nums, "device": [dictionary.match_device(n) or "" for n in nums],
                          "flexible share (new devices)": [None] * len(nums)})
     edited = st.data_editor(rows, hide_index=True, key=f"{key}_map", column_config={
         "uploaded column": st.column_config.TextColumn(disabled=True),
@@ -234,9 +234,9 @@ def homes_upload(pid, key="hu"):
     if st.button("Use this data", type="primary", key=f"{key}_go"):
         mapping = dict(zip(edited["uploaded column"], edited["device"]))
         shares = {d: s for d, s in zip(edited["device"], edited["flexible share (new devices)"]) if d and pd.notna(s)}
-        series = sources.to_series(df, tcol, [c for c, d in mapping.items() if d], unit or "MW", off)
+        series = fetchers.to_series(df, tcol, [c for c, d in mapping.items() if d], unit or "MW", off)
         projects.put_homes(pid, series, mapping, shares, f"uploaded {f.name}")
-        store.log("fetch", f"Home device data from {f.name}: {len(series):,} hours, devices "
+        database.log("fetch", f"Home device data from {f.name}: {len(series):,} hours, devices "
                   f"{sorted(set(d for d in mapping.values() if d))}", pid)
         st.rerun()
 
@@ -246,7 +246,7 @@ def chat(pid, key, height=None, in_dialog=False):
     """The analyst. Messages are kept in the database per project ('' = general)."""
     box = st.container(height=height, border=False) if height else st.container()
     with box:
-        msgs = store.messages(pid)
+        msgs = database.messages(pid)
         if not msgs:
             st.caption("Ask anything: how often the site is cut, what if the limit is lower, set up a project in "
                        "Phoenix, why a weather year is worse, what an assumption means.")
@@ -266,24 +266,24 @@ def chat(pid, key, height=None, in_dialog=False):
                     if fb is not None and not st.session_state.get(f"fbdone_{m['id']}"):
                         note = st.text_input("What should it have done?", key=f"{key}_fbt_{m['id']}") if fb == 0 else ""
                         if fb == 1 or note:
-                            store.add_feedback(m["id"], fb, note)
+                            database.add_feedback(m["id"], fb, note)
                             st.session_state[f"fbdone_{m['id']}"] = True
                             st.toast("Thanks, saved for the lessons loop.")
     q = st.chat_input("Ask the analyst", key=f"{key}_in", disabled=not st.session_state.get("has_key"))
     if q:
         st.session_state.asked = st.session_state.get("asked", 0) + 1
         hist = [{"role": m["role"], "content": m["content"]} for m in msgs][-10:]
-        store.add_message(pid, "user", q)
+        database.add_message(pid, "user", q)
         session = tools.Session(project_id=pid)
         with box:
             with st.chat_message("user"):
                 st.markdown(q)
             with st.chat_message("assistant"), st.spinner("Working it out from the data…"):
                 try:
-                    r = agent.run(q, session, hist)
+                    r = analyst.run(q, session, hist)
                 except Exception as e:
                     r = {"answer": f"Something went wrong: {type(e).__name__}: {e}", "steps": [], "seconds": 0}
-        store.add_message(pid, "assistant", r["answer"] or "(no answer)", steps=r["steps"], seconds=r["seconds"],
+        database.add_message(pid, "assistant", r["answer"] or "(no answer)", steps=r["steps"], seconds=r["seconds"],
                           charts=[u["chart"] for u in session.ui if "chart" in u])
         changed = any("changed" in u for u in session.ui)
         if changed:
@@ -297,7 +297,7 @@ def chat(pid, key, height=None, in_dialog=False):
 
 @st.dialog("Ask the analyst", width="large")
 def ask_dialog(pid):
-    p = store.project(pid) if pid else None
+    p = database.project(pid) if pid else None
     st.caption(f"About **{p['name']}**" if p else "About all projects")
     chat(pid, "dlg", height=460, in_dialog=True)
 
@@ -313,5 +313,5 @@ def header(title, caption="", pid=""):
 
 
 def stamp(pid):
-    return store.project(pid)["updated"]
+    return database.project(pid)["updated"]
 

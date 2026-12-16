@@ -32,7 +32,7 @@ Think of a giant spreadsheet. Each row is one hour. The columns, left to right, 
 | Where the site's load came from | Grid under the limit + grid room made by homes + backup + paused, always adding up to the site | The rules |
 | Costs, grid price | Homes $150, backup $250, pausing $600 per MWh; the power bill for context | The case |
 
-The **semantic layer** (`schema.py`) is the dictionary for all of this: every column, input, device and headline
+The **semantic layer** (`data/dictionary.py`) is the dictionary for all of this: every column, input, device and headline
 number is defined once with its plain-English meaning. That text is what you see behind every "?" in the app.
 It also translates other people's names: if a home-energy partner sends a column called `HVAC_Cooling_kW`, it is
 matched to "air conditioning". If a name is new, such as `Pool_Pump_kW`, it is added as a new device, and you set
@@ -79,7 +79,7 @@ least that bad.
 | **Lessons** | Reads thumbs-down answers, comments, failed checks and errors; proposes lessons | You approve each lesson; approved ones join the analyst's instructions |
 
 **Tools vs skills:** a tool is something the analyst *does* (run the engine, query, fetch, draw). A skill is something
-it *knows how to do*: a short written procedure it reads when relevant (`skills/case.md`, `setup.md`, `research.md`).
+it *knows how to do*: a short written procedure it reads when relevant (`agents/skills/`: case, setup, research).
 
 **Memory** is one database: projects and their notes, data files, every chat, every thumbs up or down, every log
 (fetches, research, analyst runs, checks, evals), and the lessons.
@@ -87,7 +87,7 @@ it *knows how to do*: a short written procedure it reads when relevant (`skills/
 **Evals:**
 - An **independent recheck** recalculates the headline numbers a second, plain way after every change. It runs
   out of sight.
-- `evals.py` holds 27 offline checks and 7 live questions. The offline checks cover: the rules hold every hour; levers
+- `agents/evals.py` holds 27 offline checks and 7 live questions. The offline checks cover: the rules hold every hour; levers
   move the right way; NPV matches a hand calculation; device names map correctly; memory survives a round trip; and the
   agent loop recovers from errors. The live questions cover: the right tool for each kind of question, no verdicts, and
   every number traced.
@@ -134,17 +134,20 @@ it *knows how to do*: a short written procedure it reads when relevant (`skills/
 ## 6. Files
 
 ```
-app.py                  front door: pages, theme, the first two projects
-views/                  projects · project · new_project · ask · behind
-flexconnect/schema.py   the semantic layer
-flexconnect/sources.py  fetchers and the upload reader
-flexconnect/projects.py making and changing projects
-flexconnect/engine.py   weather fit, 51 weather years, the rules, numbers, NPV, stress
-flexconnect/recheck.py  the independent second calculation
-flexconnect/tools.py    the analyst's 16 tools
-flexconnect/agent.py    analyst, research and lessons agents
-flexconnect/store.py    the memory (database)
-flexconnect/ui.py       shared screen pieces: metrics with "?", charts, inputs, chat
-skills/                 the analyst's know-how
-evals.py                the regression set
+app.py                  the front door: keys, database, the first two projects, the page list
+app/                    the screens: projects · project · new_project · ask · behind_the_scenes, and widgets
+agents/analyst.py       the chatbot: its loop and the number check
+agents/tools.py         its 16 tools
+agents/skills/          its know-how
+agents/research.py      the scraper agent (web search)
+agents/lessons.py       the self-improvement loop
+agents/recheck.py       the independent second calculation
+agents/evals.py         the regression set
+agents/prompts.py       the three system prompts;  agents/calls.py  the one place that talks to Claude
+data/dictionary.py      the semantic layer
+data/database.py        the memory
+data/fetchers.py        fixed public sources and the upload reader
+data/projects.py        making and changing projects
+data/engine.py          weather fit, 51 weather years, the rules, numbers, NPV, stress
+data/reference/         supporting datasets;  data/samples/  files to try uploading
 ```

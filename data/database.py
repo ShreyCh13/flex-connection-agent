@@ -1,5 +1,5 @@
 """
-store.py - the memory: one database for everything that should outlast a visit.
+database.py - the memory: one database for everything that should outlast a visit.
 
   projects   a project's inputs, where each came from, its home devices and notes
   files      a project's series (zone load, temperature, uploads) as Parquet
@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 import pandas as pd
 import sqlalchemy as sa
 
-from . import ROOT
+from . import HERE
 
 M = sa.MetaData()
 T = {
@@ -46,7 +46,7 @@ def url():
     u = os.environ.get("DATABASE_URL", "").strip().strip('"')
     if u.startswith(("postgres://", "postgresql://")):
         return "postgresql+psycopg2://" + u.split("://", 1)[1]
-    return u or f"sqlite:///{ROOT / 'data' / 'local.db'}"
+    return u or f"sqlite:///{HERE / 'local.db'}"
 
 
 def db():
