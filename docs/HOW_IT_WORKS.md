@@ -77,8 +77,8 @@ Every project is one table with a row for every hour of a year, repeated for eac
 
 | Group | Columns | Where it comes from |
 |---|---|---|
-| **The zone** | zone load (MW) · temperature (°F) · weather event (heat wave / cold snap) | EIA-930 load; ERA5 weather; events worked out from temperature |
-| **Homes** | homes' share of zone load (%) · home load by device: air conditioning, electric heating, water heaters, EV chargers, everything else (MW) · what enrolled homes can turn down (MW) | Modeled from the weather, or uploaded (Bidgely's slot) |
+| **The zone** | zone load (MW) · temperature (°F) · weather event (heat wave / cold snap) | EIA-930 load (a file saved in the repo); ERA5 weather (pulled live); events worked out from temperature |
+| **Homes** | homes' share of zone load (%) · home load by device: air conditioning, electric heating, water heaters, EV chargers, everything else (MW) · what enrolled homes can turn down (MW) | Modeled from the weather, or uploaded (where a program like Bidgely's plugs in; no live feed yet) |
 | **The site** | site load · zone limit · cut (MW) | The case, or entered / researched / uploaded |
 | **Where the site's load came from** | grid under the limit · grid room made by homes · backup · paused (MW; always adds up to the site load) | The rules (section 3) |
 | **Money** | grid price ($/MWh) · cost of homes · cost of backup · cost of paused · power bill ($) | The case's prices; grid price modeled or uploaded |
