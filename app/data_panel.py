@@ -133,7 +133,8 @@ def cards(pid, key):
     with card("Zone load and limit", "hourly MW", z["how"], z.get("note", "")):
         src = p["sources"].get("limit_mw", {})
         st.caption(f"{p['zone_name']} · {', '.join(map(str, r['load_years']))} · limit **{r['limit']:,.0f} MW** "
-                   + (f"({src.get('note')})" if a.get("limit_mw") else f"= {r['ref']} peak − {a['headroom_mw']:,.0f} MW (the case)"))
+                   + (f"({src.get('note')})" if a.get("limit_mw") else f"= {r['ref']} peak − {a['headroom_mw']:,.0f} MW ("
+                      + ("the case" if p["sources"].get("headroom_mw", {}).get("how") == "case" else "entered") + ")"))
         spark(list(day.groups), {"daily peak, " + str(r["ref"]): day.zone_mw.max().values}, dash={"limit": r["limit"]})
         fz, up, rs = st.tabs(["Fetch another zone", "Upload zone load", "Research the limit"])
         with fz:
