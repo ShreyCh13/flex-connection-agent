@@ -14,11 +14,11 @@ def recheck(pid, weather_year=None):
     y = weather_year or engine.picks(r["summary"])["typical"]
     i = r["years"].index(y)
     zone, flex = r["cols"]["zone_mw"][i].tolist(), r["cols"]["flex_mw"][i].tolist()
-    dc, limit = a["dc_mw"], r["limit"]
-    backup_cap = dc if a.get("backup_mw") in (None, "") else a["backup_mw"]
+    site, limit = r["cols"]["dc_mw"][i].tolist(), r["limit"]
+    backup_cap = max(map(max, site)) if a.get("backup_mw") in (None, "") else a["backup_mw"]
     mine = {"cut_hours": 0, "cut_mwh": 0.0, "homes_mwh": 0.0, "backup_mwh": 0.0, "paused_mwh": 0.0, "cost": 0.0}
     for day in range(365):
-        need = [min(max(zone[day][h] + dc - limit, 0.0), dc) for h in range(24)]
+        need = [min(max(zone[day][h] + site[day][h] - limit, 0.0), site[day][h]) for h in range(24)]
         called = sorted((h for h in range(24) if need[h] > 0), key=lambda h: -need[h])[:int(a["home_hours"])]
         for h in range(24):
             if need[h] <= 0:

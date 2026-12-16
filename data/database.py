@@ -121,6 +121,11 @@ def get_file(pid, name):
     return pd.read_parquet(io.BytesIO(rows[0]["data"])) if rows else None
 
 
+def delete_file(pid, name):
+    with db().begin() as c:
+        c.execute(T["files"].delete().where((T["files"].c.project_id == pid) & (T["files"].c.name == name)))
+
+
 def file_list(pid):
     with db().connect() as c:
         q = sa.select(T["files"].c.name, T["files"].c.meta, T["files"].c.updated).where(T["files"].c.project_id == pid)

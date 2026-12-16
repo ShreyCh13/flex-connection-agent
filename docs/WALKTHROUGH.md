@@ -74,7 +74,7 @@ least that bad.
 
 | Agent | Its job | How it's kept honest |
 |---|---|---|
-| **Analyst** | Answers questions, sets up projects, runs what-ifs and stress tests, draws charts. 16 tools | Every number it writes must appear in a tool's output; if not, the answer goes back once. No verdicts |
+| **Analyst** | Answers questions, sets up projects, runs what-ifs and stress tests, draws charts. 17 tools | Every number it writes must appear in a tool's output; if not, the answer goes back once. No verdicts |
 | **Research** | Finds figures with sources | Suggests a value only with a source; you approve |
 | **Lessons** | Reads thumbs-down answers, comments, failed checks and errors; proposes lessons | You approve each lesson; approved ones join the analyst's instructions |
 
@@ -87,7 +87,7 @@ it *knows how to do*: a short written procedure it reads when relevant (`agents/
 **Evals:**
 - An **independent recheck** recalculates the headline numbers a second, plain way after every change. It runs
   out of sight.
-- `agents/evals.py` holds 27 offline checks and 7 live questions. The offline checks cover: the rules hold every hour; levers
+- `agents/evals.py` holds 28 offline checks and 7 live questions. The offline checks cover: the rules hold every hour; levers
   move the right way; NPV matches a hand calculation; device names map correctly; memory survives a round trip; and the
   agent loop recovers from errors. The live questions cover: the right tool for each kind of question, no verdicts, and
   every number traced.
@@ -99,7 +99,7 @@ it *knows how to do*: a short written procedure it reads when relevant (`agents/
 | **Projects** | A card per project: hours cut, cost per year, NPV vs waiting (typical, with the range under each), and a strip of hours cut for each of the 51 weather years |
 | **Project · Answer** | Pick a weather year. Six numbers with "?". One sentence on when cuts fall and how they're covered. Any day, hour by hour: the zone against the limit, and where the site's 200 MW came from. A month × hour map of when cuts happen |
 | **Project · Weather and risk** | All 51 years (by year or worst first), weather events, and the stress test sliders with before and after |
-| **Project · Data and setup** | Every input with its source label, Save, Research. Home load by device (summer and winter), editable flexible shares, upload device data. Notes. The hourly table with "?" on each column, downloadable |
+| **Project · Data and setup** | One card per column of the hourly table: zone load and limit, temperature and weather events, homes by device (with flexible shares), site load, grid price. Each shows where its data came from and the series itself, with Fetch (another zone or place), Upload (what the file needs, a preview, then use it) and Research. The analyst is pinned beside the cards. The case's single numbers are folded away |
 | **New project** | Name, city, size, zone (or upload your own load) → created in seconds; then fill in what you know |
 | **Ask** | The analyst full-page; it also pops up from every page with the "Ask the analyst" button |
 | **Behind the scenes** | Recheck results, evals, feedback, every agent run with its tool calls, fetch and research logs, lessons to approve |
@@ -137,7 +137,7 @@ it *knows how to do*: a short written procedure it reads when relevant (`agents/
 app.py                  the front door: keys, database, the first two projects, the page list
 app/                    the screens: projects · project · new_project · ask · behind_the_scenes, and widgets
 agents/analyst.py       the chatbot: its loop and the number check
-agents/tools.py         its 16 tools
+agents/tools.py         its 17 tools
 agents/skills/          its know-how
 agents/research.py      the scraper agent (web search)
 agents/lessons.py       the self-improvement loop

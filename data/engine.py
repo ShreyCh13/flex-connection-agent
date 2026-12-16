@@ -58,6 +58,14 @@ def _grids(df, col, off):
     return out
 
 
+def _on_calendar(df, col, off, cal):
+    """An uploaded hourly series (any year) -> the latest year's 365 x 24 calendar, matched by month, day and hour."""
+    t = df.utc + pd.Timedelta(hours=off)
+    s = df[col].groupby([t.dt.month, t.dt.day, t.dt.hour]).mean()
+    keys = pd.MultiIndex.from_arrays([cal.month, cal.day, cal.hour])
+    return s.reindex(keys).ffill().bfill().to_numpy(np.float32).reshape(365, 24)
+
+
 def _stamp(pid):
     return json.dumps(sorted((k, v["updated"]) for k, v in database.file_list(pid).items()))
 
@@ -109,7 +117,9 @@ def _prepared(pid, stamp):
     cool_r, heat_r, base_r = parts(T[wyears.index(ref)])
     noise = L[-1] - (cool_r + heat_r + base_r)                     # the latest year's hour-to-hour noise
     homes = database.get_file(pid, "homes") if "homes" in files else None
-    return dict(p=p, off=off, ref=ref, wyears=wyears, T=T, parts=parts, noise=noise, weekend=weekend,
+    site = _on_calendar(database.get_file(pid, "site_load"), "mw", off, cal) if "site_load" in files else None
+    price = _on_calendar(database.get_file(pid, "grid_price"), "usd_mwh", off, cal) if "grid_price" in files else None
+    return dict(site=site, price=price, p=p, off=off, ref=ref, wyears=wyears, T=T, parts=parts, noise=noise, weekend=weekend,
                 peak=float(L[-1].max()), r2=float(r2), load_years=years_load, homes=homes, cal=cal,
                 L_ref=L[-1], hot=float(np.quantile(T.max(-1), .975)), cold=float(np.quantile(T.min(-1), .025)))
 
@@ -190,20 +200,21 @@ def _run(pid, stamp, changes, hotter_f, longer_days, growth_years):
     flex = flexible * enrolled
     res = sum(dev.values())
 
-    # the rules
-    dc = a["dc_mw"]
+    # the rules. Site load: flat, or an uploaded hourly shape scaled so its peak is the site size.
+    dc = np.full((365, 24), a["dc_mw"], np.float32) if P["site"] is None else P["site"] * (a["dc_mw"] / P["site"].max())
     limit = a["limit_mw"] if a.get("limit_mw") not in (None, "") else P["peak"] - a["headroom_mw"]
     cut = np.clip(zone + dc - limit, 0, dc)
     rank = np.argsort(np.argsort(-cut, -1, kind="stable"), -1)
     homes = np.where((rank < a["home_hours"]) & (cut > 0), np.minimum(cut, flex), 0)
     left = cut - homes
-    backup_mw = dc if a.get("backup_mw") in (None, "") else a["backup_mw"]
+    backup_mw = dc.max() if a.get("backup_mw") in (None, "") else a["backup_mw"]
     backup = np.minimum(left, backup_mw) if a["backup_cost"] < a["pause_cost"] else np.zeros_like(left)
     paused = left - backup
-    rel = zone / P["L_ref"].mean()
-    price = a["grid_price"] * rel ** 2 / float((rel[ref] ** 2).mean())
+    rel = zone / P["L_ref"].mean()                                 # grid price: uploaded, or rising with zone load
+    price = np.broadcast_to(P["price"], zone.shape) if P["price"] is not None else \
+        a["grid_price"] * rel ** 2 / float((rel[ref] ** 2).mean())
     cols = {"zone_mw": zone, "temp_f": T, "event": ev, "res_pct": 100 * res / zone,
-            **{f"res_{d}_mw": v for d, v in dev.items()}, "flex_mw": flex, "dc_mw": np.full_like(zone, dc),
+            **{f"res_{d}_mw": v for d, v in dev.items()}, "flex_mw": flex, "dc_mw": np.broadcast_to(dc, zone.shape),
             "limit_mw": np.full_like(zone, limit), "cut_mw": cut, "grid_fits_mw": dc - cut, "grid_homes_mw": homes,
             "backup_mw": backup, "paused_mw": paused, "grid_price": price, "cost_homes": a["home_cost"] * homes,
             "cost_backup": a["backup_cost"] * backup, "cost_paused": a["pause_cost"] * paused,
@@ -227,7 +238,7 @@ def _summary(c, years, a):
                        "heat_wave_days": (c["event"][:, :, 0] == 1).sum(-1),
                        "cold_snap_days": (c["event"][:, :, 0] == 2).sum(-1)})
     df["cost_year"] = df.cost_homes + df.cost_backup + df.cost_paused
-    df["mwh_run"] = a["dc_mw"] * 8760 - df.paused_mwh
+    df["mwh_run"] = s("dc_mw") - df.paused_mwh
     return df.round(1)
 
 

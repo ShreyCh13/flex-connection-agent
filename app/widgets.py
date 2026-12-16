@@ -1,6 +1,6 @@
 """
-widgets.py - the pieces every page shares: number formats, metrics with their "?", the charts, the input rows (used on New
-project and in a project's Data tab), and the chat (used in the pop-up and on the Ask page).
+widgets.py - the pieces every page shares: number formats, metrics with their "?", the charts, and the chat (used in
+the pop-up, on the Ask page and beside the data cards).
 """
 import json
 
@@ -9,15 +9,12 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-from agents import analyst, recheck, research, tools
-from data import database, dictionary, engine, fetchers, projects
+from agents import analyst, tools
+from data import database, dictionary, engine
 
 PART_COLORS = {"grid_fits_mw": "#CBD5E1", "grid_homes_mw": "#0F766E", "backup_mw": "#F59E0B", "paused_mw": "#7C3AED"}
 INK, SOFT = "#334155", "#94A3B8"
 CFG = {"displayModeBar": False}
-SOURCE_BADGE = {"case": ":gray-badge[the case]", "fetched": ":blue-badge[fetched]", "uploaded": ":green-badge[uploaded]", "entered": ":green-badge[entered]",
-                "research": ":violet-badge[researched]", "assumed": ":orange-badge[assumed]"}
-
 
 def money(x):
     x = float(x)
@@ -146,99 +143,6 @@ def draw(c, key):
     st.plotly_chart(layout(fig, 300, title=dict(text=c["title"], font_size=14),
                            colorway=["#0F766E", "#F59E0B", "#7C3AED", "#2563EB", "#94A3B8"]),
                     width="stretch", key=key, config=CFG)
-
-
-# ---- inputs -----------------------------------------------------------------------------------------------------------
-def inputs_panel(pid, key="in"):
-    """Every input as a row: value, where it came from, and Research where a source might exist."""
-    p = database.project(pid)
-    a = engine.inputs(p)
-    with st.form(f"{key}_form", border=False):
-        changed = {}
-        for k, (label, unit, default, help_, ways) in dictionary.INPUTS.items():
-            c1, c2 = st.columns([3, 2], vertical_alignment="bottom")
-            v = c1.number_input(f"{label} ({unit})", value=None if a.get(k) is None else float(a[k]), help=help_,
-                                key=f"{key}_{k}_{p['updated']}", placeholder="worked out from the data",
-                                format="%.2f" if "%" in unit else "%.0f")
-            src = p["sources"].get(k, {"how": "assumed", "note": "default"})
-            note = src.get("note", "") if src.get("note") not in ("the case", "default") else ""
-            c2.markdown(f"{SOURCE_BADGE.get(src['how'], src['how'])} <span style='color:#64748B;font-size:0.85em'>"
-                        f"{note[:80]}</span>", unsafe_allow_html=True)
-            if (v is None) != (a.get(k) is None) or (v is not None and a.get(k) is not None and float(v) != float(a[k])):
-                changed[k] = v
-        if st.form_submit_button("Save changes", type="primary"):
-            if changed:
-                projects.set_inputs(pid, changed, "entered", "set by hand")
-                recheck.recheck(pid)
-            st.rerun()
-
-    c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
-    back = c1.multiselect("Put inputs back to their defaults", [k for k in p["inputs"] if k in dictionary.INPUTS],
-                          format_func=lambda k: dictionary.INPUTS[k][0], key=f"{key}_reset")
-    if c2.button("Reset", key=f"{key}_resetb", disabled=not back):
-        projects.reset_inputs(pid, back)
-        st.rerun()
-
-    st.markdown("**Research an input**")
-    opts = [k for k, v in dictionary.INPUTS.items() if "research" in v[4]]
-    c1, c2 = st.columns([2, 3], vertical_alignment="bottom")
-    which = c1.selectbox("Input", opts, format_func=lambda k: dictionary.INPUTS[k][0], key=f"{key}_rq")
-    extra = c2.text_input("Anything to go on (a utility name, a link, pasted text)", key=f"{key}_rx")
-    if st.button("Research it", key=f"{key}_rb", disabled=not st.session_state.get("has_key")):
-        st.session_state.asked = st.session_state.get("asked", 0) + 1
-        with st.spinner("The research agent is searching…"):
-            q = f"{dictionary.INPUTS[which][0]} ({dictionary.INPUTS[which][1]}) for {p['zone_name']} near {p['place']}"
-            st.session_state[f"{key}_found"] = (which, research.research(q, extra + f" Input: {which}. " +
-                                                                      dictionary.INPUTS[which][3], pid))
-    found = st.session_state.get(f"{key}_found")
-    if found:
-        which, out = found
-        for f in out.get("findings", []):
-            st.markdown(f"- **{f.get('value')} {f.get('unit', '')}** · {f.get('what', '')} · "
-                        f"[{f.get('source', 'source')}]({f.get('url', '')})")
-        if out.get("caveats"):
-            st.caption(out["caveats"][:600])
-        v = (out.get("suggested_inputs") or {}).get(which)
-        label, unit = dictionary.INPUTS[which][:2]
-        if v is not None and st.button(f"Use {v} {unit} for {label}", key=f"{key}_use", type="primary"):
-            src = next((f for f in out.get("findings", []) if f.get("url")), {})
-            projects.set_inputs(pid, {which: v}, "research", f"{src.get('source', 'research')} {src.get('url', '')}")
-            st.session_state.pop(f"{key}_found")
-            st.rerun()
-        elif v is None:
-            st.caption(f"No value suggested for {label}: the findings above are evidence only.")
-
-
-def homes_upload(pid, key="hu"):
-    """Home device data (a partner such as Bijli, or the developer's own): the columns are matched to devices."""
-    f = st.file_uploader("Home load by device (CSV / Excel / Parquet): a time column and one column per device",
-                         type=["csv", "xlsx", "xls", "parquet", "json"], key=f"{key}_f")
-    if not f:
-        return
-    df, tcol, nums = fetchers.read_upload(f.name, f.getvalue())
-    if not tcol or not nums:
-        st.error("Need a time column and at least one number column.")
-        return
-    st.caption(f"{len(df):,} rows · time column `{tcol}` · {len(nums)} number columns. Check the matches:")
-    known = list(dictionary.DEVICES)
-    rows = pd.DataFrame({"uploaded column": nums, "device": [dictionary.match_device(n) or "" for n in nums],
-                         "flexible share (new devices)": [None] * len(nums)})
-    edited = st.data_editor(rows, hide_index=True, key=f"{key}_map", column_config={
-        "uploaded column": st.column_config.TextColumn(disabled=True),
-        "device": st.column_config.SelectboxColumn(options=known + [n.lower().replace(" ", "_") for n in nums] + [""],
-                                                   help="Blank = ignore. A name not in the list = a new device."),
-        "flexible share (new devices)": st.column_config.NumberColumn(min_value=0.0, max_value=1.0, step=0.05)})
-    c1, c2 = st.columns(2)
-    unit = c1.segmented_control("Unit", ["MW", "kW"], default="MW", key=f"{key}_u")
-    off = c2.number_input("Clock vs UTC (hours, e.g. -5)", value=0, step=1, key=f"{key}_o")
-    if st.button("Use this data", type="primary", key=f"{key}_go"):
-        mapping = dict(zip(edited["uploaded column"], edited["device"]))
-        shares = {d: s for d, s in zip(edited["device"], edited["flexible share (new devices)"]) if d and pd.notna(s)}
-        series = fetchers.to_series(df, tcol, [c for c, d in mapping.items() if d], unit or "MW", off)
-        projects.put_homes(pid, series, mapping, shares, f"uploaded {f.name}")
-        database.log("fetch", f"Home device data from {f.name}: {len(series):,} hours, devices "
-                  f"{sorted(set(d for d in mapping.values() if d))}", pid)
-        st.rerun()
 
 
 # ---- chat -------------------------------------------------------------------------------------------------------------

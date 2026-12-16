@@ -14,7 +14,7 @@ import streamlit as st
 # A host that keeps old code in memory after a git pull (Streamlit Cloud) gets the new code here, in dependency order.
 for name in ("data", "data.dictionary", "data.database", "data.fetchers", "data.engine", "data.projects",
              "agents.calls", "agents.prompts", "agents.lessons", "agents.research", "agents.recheck", "agents.tools",
-             "agents.analyst", "app.widgets"):
+             "agents.analyst", "app.widgets", "app.data_panel"):
     mod = sys.modules.get(name)
     if mod and getattr(mod, "_loaded_at", 0) < Path(mod.__file__).stat().st_mtime:
         importlib.reload(mod)
@@ -45,6 +45,7 @@ def first_projects():
 
 first_projects()
 st.markdown("<style>[data-testid='stMetricValue']{font-size:1.6rem} [data-testid='stCaptionContainer']{color:#64748B}"
+            "[data-testid='stLayoutWrapper']:has(> .st-key-dock){position:sticky;top:3.5rem}"
             "</style>", unsafe_allow_html=True)
 
 page = st.navigation([

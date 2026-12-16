@@ -8,7 +8,7 @@ Or tell the analyst ("set up a 300 MW site near Houston") and it does the same t
 import streamlit as st
 
 from agents import recheck
-from app import widgets
+from app import data_panel, widgets
 from data import database, fetchers, projects
 
 widgets.header("New project", "A site in a zone. Fetch what's public, upload what you have, research the rest, or just "
@@ -56,19 +56,10 @@ if not new:
                 "residential share for CenterPoint.”_ It uses the same fetchers and the research agent.")
 else:
     p = database.project(new)
-    st.markdown(f"#### 2 · Fill in what you know · {p['name']}")
-    st.caption("Fetched and case values are already in. Replace any with your own number, research it, or keep it.")
-    c1, c2 = st.columns([1, 1], gap="large")
-    with c1:
-        widgets.inputs_panel(new, key="np")
-    with c2:
-        st.markdown("**Home device data** (Bijli's slot, or your own): columns are matched to devices by name")
-        widgets.homes_upload(new, key="nph")
-        st.markdown("**Notes**")
-        note = st.text_area("Anything the analyst should know about this site", key="np_note")
-        if note and st.button("Save note"):
-            projects.add_note(new, note)
-            st.toast("Saved")
+    st.markdown(f"#### 2 · Check the data · {p['name']}")
+    st.caption("Zone load and 51 years of weather are fetched; the rest starts at the case's values. Swap any card's "
+               "data, upload your own, research it, or just tell the analyst.")
+    data_panel.panel(new, "np")
     c1, c2 = st.columns([1, 4])
     if c1.button("Open the project", type="primary"):
         st.session_state.pop("new_pid")

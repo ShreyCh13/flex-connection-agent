@@ -2,7 +2,7 @@
 tools.py - everything the analyst can do, each defined once (group, what it's for, inputs, code). The list Claude
 sees is built from these definitions.
 
-  projects  list_projects · project_info · create_project · set_inputs · reset_inputs · set_devices · add_note
+  projects  list_projects · project_info · create_project · set_inputs · reset_inputs · set_devices · change_data · add_note
   data      fetch · research · map_columns · query
   engine    answer · compare · stress_test
   show      chart
@@ -119,6 +119,22 @@ def set_devices(s, project_id, shares):
     projects.set_devices(project_id, shares)
     s.ui.append({"changed": project_id})
     return {"saved": shares, "before": before, "after": engine.headline(project_id)}
+
+
+@tool("projects", "Swap a project's data: zone='<EIA-930 code>' fetches that zone's load; place='<city>' fetches 51 "
+      "years of weather there; back_to_model=['site_load'|'grid_price'|'homes'] drops an upload for the modeled series.",
+      ["project_id"], project_id=PID, zone=S, place=S, back_to_model={"type": "array", "items": {"type": "string"}})
+def change_data(s, project_id, zone=None, place=None, back_to_model=()):
+    before = engine.headline(project_id)
+    if zone:
+        projects.fetch_zone(project_id, zone)
+    if place:
+        projects.fetch_weather(project_id, place)
+    for name in back_to_model:
+        projects.drop_series(project_id, name)
+    s.ui.append({"changed": project_id})
+    recheck.recheck(project_id)
+    return {"before": before, "after": engine.headline(project_id)}
 
 
 @tool("projects", "Add a note to a project (the user's context, a decision, a source).", ["project_id", "text"],

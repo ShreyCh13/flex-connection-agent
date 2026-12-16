@@ -107,7 +107,22 @@ def saved_inputs_take_effect():
     return after == 5650 and blank == before and engine.run(PID)["limit"] == before
 
 
+def uploaded_series_are_used():
+    """An uploaded site shape (busy only by day) and a flat $100 price are used; back to the model restores both."""
+    utc = pd.date_range("2025-01-01 05:00", periods=8760, freq="h")
+    day_only = pd.DataFrame({"utc": utc, "mw": [200.0 if 8 <= (t.hour - 5) % 24 < 20 else 50.0 for t in utc]})
+    before = engine.headline(PID)["typical"]["cut_hours"]
+    projects.put_series(PID, "site_load", day_only, "eval")
+    projects.put_series(PID, "grid_price", pd.DataFrame({"utc": utc, "usd_mwh": 100.0}), "eval")
+    r = engine.run(PID)
+    used = abs(float(r["cols"]["grid_price"].mean()) - 100) < 0.5 and float(r["cols"]["dc_mw"].min()) == 50.0
+    projects.drop_series(PID, "site_load")
+    projects.drop_series(PID, "grid_price")
+    return used and engine.headline(PID)["typical"]["cut_hours"] == before
+
+
 MEMORY = [
+    ("an uploaded site shape and price are used; back to the model restores them", uploaded_series_are_used),
     ("a saved input changes the numbers", saved_inputs_take_effect),
     ("project + files round trip", lambda: database.project(PID)["name"].startswith("Pepco") and
         len(database.get_file(PID, "temperature")) > 400_000),

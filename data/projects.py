@@ -78,6 +78,45 @@ def put_homes(pid, df, mapping, shares, note):
     return database.save_project(p)
 
 
+# ---- the hourly series behind a project: fetched again, uploaded, or dropped back to the model ---------------------
+SERIES = {"zone_load": "zone_mw", "temperature": "temp_f", "site_load": "mw", "grid_price": "usd_mwh"}
+
+
+def fetch_zone(pid, zone):
+    """Swap the zone: its EIA-930 load replaces the old one (the limit follows its peak unless one was entered)."""
+    database.put_file(pid, "zone_load", fetchers.zone_load(zone, pid), how="fetched", note=f"EIA-930 hourly demand, {zone}")
+    p = database.project(pid)
+    p.update(zone=zone, zone_name=fetchers.zone_name(zone))
+    return database.save_project(p)
+
+
+def fetch_weather(pid, place):
+    """Weather for another place: 51 years of hourly temperature there."""
+    g = fetchers.geocode(place)
+    database.put_file(pid, "temperature", fetchers.temperature(g["lat"], g["lon"], pid), how="fetched",
+                      note=f"ERA5 reanalysis for {g['place']}, 1975-2025")
+    p = database.project(pid)
+    p.update(g)
+    return database.save_project(p)
+
+
+def put_series(pid, name, df, note):
+    """An uploaded hourly series. Temperature is merged into the 51-year record (uploaded hours win)."""
+    df = df[["utc", SERIES[name]]].dropna()
+    if name == "temperature":
+        old = database.get_file(pid, "temperature")
+        df = pd.concat([df, old[~old.utc.isin(df.utc)]]).sort_values("utc")
+    database.put_file(pid, name, df, how="uploaded", note=note)
+    database.log("fetch", f"{name.replace('_', ' ').capitalize()} uploaded: {len(df):,} hours ({note})", pid)
+    return database.save_project(database.project(pid))           # a new stamp, so everything reruns
+
+
+def drop_series(pid, name):
+    """Back to the model: flat site load, modeled grid price, modeled home devices."""
+    database.delete_file(pid, name)
+    return database.save_project(database.project(pid))
+
+
 def seed():
     """Two projects on the same pipeline: the case (Pepco) and a second zone, to show a new zone just plugs in."""
     if database.projects():

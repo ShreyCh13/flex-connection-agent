@@ -27,13 +27,13 @@ flowchart LR
         W["× 51 weather years<br/>1975-2025 on today's grid"]
     end
     subgraph AG["3 · The analyst (chatbot)"]
-        O["Orchestrator<br/>Claude + 16 tools + skills"]
+        O["Orchestrator<br/>Claude + 17 tools + skills"]
         C["Number check<br/>every number from a tool"]
     end
     subgraph MEM["Memory + learning"]
         DB[("Database<br/>projects · notes · chats<br/>feedback · logs · lessons")]
         L["Lessons agent<br/>feedback → lessons you approve"]
-        E["Recheck + evals<br/>a second calculation · 27 checks"]
+        E["Recheck + evals<br/>a second calculation · 28 checks"]
     end
     subgraph UI["4 · Screens"]
         P["Projects · Project · New project<br/>Ask (also a pop-up) · Behind the scenes"]
@@ -60,19 +60,21 @@ up to the site) · grid price · costs. A **semantic layer** defines every colum
 people's names (`HVAC_Cooling_kW`, `Space_Heat`) to the right device.
 
 **3 · The analyst.** One chatbot, on its own page and as a pop-up on every page. It answers the case's question,
-runs what-ifs and stress tests, sets up projects, researches figures and draws charts, through 16 tools. Every number
+runs what-ifs and stress tests, sets up projects, researches figures and draws charts, through 17 tools. Every number
 it writes must appear in a tool's output; if not, the answer goes back once. Around it:
 - **Memory:** one database holds projects, notes, chats, thumbs up and down, every log, and lessons.
 - **Self-improvement:** a lessons agent reads thumbs-down answers, failed checks and errors and proposes lessons. You
   approve each one, and approved lessons join the analyst's instructions.
-- **Evals:** a second, plain calculation rechecks the headline numbers after every change, and 27 checks plus 7 live
+- **Evals:** a second, plain calculation rechecks the headline numbers after every change, and 28 checks plus 7 live
   questions run on every code change.
 
 **4 · Screens.** **Projects:** a card per site with hours cut, cost per year and NPV vs waiting, plus the spread over
 51 weather years. **Project:** three tabs.
 - **Answer:** any day, hour by hour; when cuts happen.
 - **Weather and risk:** the spread, events and stress tests.
-- **Data and setup:** inputs, sources, devices, notes and the hourly table.
+- **Data and setup:** one card per column of the table (zone load and limit, temperature, homes by device, site
+  load, grid price), each showing its source and its series, with Fetch / Upload / Research, and the analyst pinned
+  beside the cards. The case's single numbers stay folded away.
 
 **New project** sets up a site in seconds. **Ask** is the analyst full-page. **Behind the scenes** holds the
 checks, logs and lessons.
@@ -92,10 +94,11 @@ Temperature → zone load (a fit by hour of day) → home load by device → wha
 app.py                  the front door: keys, database, the first two projects, the page list
 app/                    the screens
   projects.py · project.py · new_project.py · ask.py · behind_the_scenes.py
-  widgets.py            numbers with "?", charts, input rows, the chat (shared by every page)
+  data_panel.py         the data cards: one per column, with Fetch / Upload / Research and the analyst beside them
+  widgets.py            numbers with "?", charts, the chat (shared by every page)
 agents/                 the AI side
   analyst.py            the orchestrator: the chatbot loop and the number check
-  tools.py              its 16 tools: projects · data · engine · charts · skills
+  tools.py              its 17 tools: projects · data · engine · charts · skills
   skills/               know-how it reads when needed: the case, setting up a project, researching
   research.py           the scraper agent (web search)
   lessons.py            the self-improvement loop

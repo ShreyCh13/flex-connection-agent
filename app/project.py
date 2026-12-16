@@ -7,8 +7,7 @@ Project: one project in three tabs.
 import pandas as pd
 import streamlit as st
 
-from agents import recheck
-from app import widgets
+from app import data_panel, widgets
 from data import database, dictionary, engine, projects
 
 ps = database.projects()
@@ -126,41 +125,14 @@ with risk:
 
 # ---- Data and setup --------------------------------------------------------------------------------------------------
 with setup:
-    left, right = st.columns([1, 1], gap="large")
-    with left:
-        st.markdown("#### Inputs")
-        st.caption("Where each came from. Change a value and save; the whole project reruns.")
-        widgets.inputs_panel(pid)
-    with right:
-        st.markdown("#### Homes")
-        st.caption(f"Home load by device in {y} weather. Enrolled homes: {100 * r['enrolled_share']:.1f}% of homes, "
-                   f"sized so the program's best hour is {a['home_cap_mw']:.0f} MW.")
-        st.plotly_chart(widgets.devices_chart(df, r["devices"]), width="stretch", config=widgets.CFG)
-        shares = {**{k: v[1] for k, v in dictionary.DEVICES.items()}, **p["devices"]}
-        dev = pd.DataFrame({"device": r["devices"], "name": [dictionary.device_label(d) for d in r["devices"]],
-                            "flexible share": [shares.get(d, 0.0) for d in r["devices"]],
-                            "average MW": [round(float(df[f"res_{d}_mw"].mean()), 1) for d in r["devices"]]})
-        ed = st.data_editor(dev, hide_index=True, disabled=["device", "name", "average MW"], key="dev_ed",
-                            column_config={"flexible share": st.column_config.NumberColumn(
-                                min_value=0.0, max_value=1.0, step=0.05,
-                                help="Share of this device's load that enrolled homes can turn down (0 to 1).")})
-        if st.button("Save flexible shares"):
-            projects.set_devices(pid, dict(zip(ed.device, ed["flexible share"])))
-            recheck.recheck(pid)
-            st.rerun()
-        src = database.file_list(pid).get("homes")
-        st.caption(f"Home loads: {'uploaded (' + src['note'] + ')' if src else 'modeled from the weather fit'}. "
-                   "Bijli's device data plugs in here.")
-        with st.expander("Upload home device data"):
-            widgets.homes_upload(pid)
-        st.markdown("#### Notes")
+    data_panel.panel(pid, "setup")
+    with st.expander("Notes"):
         for n in p["notes"][::-1]:
             st.caption(f"{n['time'][:10]} · {n['text']}")
         note = st.text_input("Add a note", key="note_in")
         if note and st.button("Save note"):
             projects.add_note(pid, note)
             st.rerun()
-
     st.markdown(f"#### The hourly table · {y} weather")
     st.dataframe(df.head(8760), height=320, hide_index=True,
                  column_config={c: st.column_config.Column(ui_label, help=help_) for c in df.columns
